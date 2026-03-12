@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>Panel de Maestra — Mi Costeo</title>
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+
+<!-- Firebase -->
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyBU0XOCvWN_F2Zq9o7nXey5-309I9Qndfc",
+  authDomain: "mi-costeo.firebaseapp.com",
+  projectId: "mi-costeo",
+  storageBucket: "mi-costeo.firebasestorage.app",
+  messagingSenderId: "137521853425",
+  appId: "1:137521853425:web:c62249a7b320f48a4b4a50"
+};
+firebase.initializeApp(firebaseConfig);
+const _db = firebase.firestore();
+</script>
+
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+body{
+  font-family:'Nunito',sans-serif;
+  background:linear-gradient(160deg,#0f0f1a 0%,#1a1a2e 50%,#16213e 100%);
+  min-height:100vh; color:#fff; padding-bottom:60px;
+}
+
+/* ─── LOGIN ─── */
+#login-wrap{
+  min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px;
+}
+.login-card{
+  background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12);
+  border-radius:24px; padding:36px 28px; width:100%; max-width:360px; text-align:center;
+}
+.login-logo{font-size:52px;margin-bottom:10px;}
+.login-titulo{font-size:24px;font-weight:900;letter-spacing:-.02em;margin-bottom:4px;}
+.login-sub{font-size:13px;color:rgba(255,255,255,0.5);margin-bottom:28px;}
+.inp-pin{
+  width:100%;padding:18px;border-radius:16px;border:2px solid rgba(255,255,255,0.15);
+  background:rgba(255,255,255,0.08);color:#fff;font-size:32px;font-weight:900;
+  text-align:center;font-family:'Courier New',monospace;letter-spacing:.4em;
+  margin-bottom:8px;
+}
+.inp-pin:focus{outline:none;border-color:rgba(255,255,255,0.4);}
+.msg-login{font-size:12px;color:#ff6b6b;min-height:18px;margin-bottom:14px;}
+.btn-entrar{
+  width:100%;background:linear-gradient(135deg,#1a73e8,#4a9eff);color:white;
+  border:none;padding:16px;border-radius:14px;font-family:'Nunito',sans-serif;
+  font-size:17px;font-weight:900;cursor:pointer;
+}
+
+/* ─── PANEL ─── */
+#panel-wrap{display:none;}
+.topbar{
+  background:rgba(255,255,255,0.04);border-bottom:1px solid rgba(255,255,255,0.08);
+  padding:16px 20px;display:flex;align-items:center;justify-content:space-between;
+  position:sticky;top:0;z-index:100;backdrop-filter:blur(10px);
+}
+.topbar-titulo{font-size:17px;font-weight:900;display:flex;align-items:center;gap:10px;}
+.btn-salir{
+  background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.15);
+  color:rgba(255,255,255,0.7);padding:8px 16px;border-radius:10px;
+  font-family:'Nunito',sans-serif;font-size:13px;font-weight:700;cursor:pointer;
+}
+
+.contenido{max-width:500px;margin:0 auto;padding:20px 16px;}
+
+/* ─── STATS ─── */
+.stats-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:20px;}
+.stat{background:rgba(255,255,255,0.06);border-radius:14px;padding:14px;text-align:center;border:1px solid rgba(255,255,255,0.08);}
+.stat-num{font-size:26px;font-weight:900;color:#d4a847;}
+.stat-label{font-size:10px;color:rgba(255,255,255,0.5);text-transform:uppercase;letter-spacing:.06em;margin-top:3px;}
+
+/* ─── CARDS ─── */
+.card{
+  background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);
+  border-radius:20px;padding:20px;margin-bottom:16px;
+}
+.card-header{display:flex;align-items:center;gap:12px;margin-bottom:16px;}
+.card-icon{
+  width:44px;height:44px;border-radius:12px;display:flex;align-items:center;
+  justify-content:center;font-size:22px;flex-shrink:0;
+}
+.card-titulo{font-size:16px;font-weight:900;}
+.card-sub{font-size:12px;color:rgba(255,255,255,0.5);margin-top:2px;}
+
+/* ─── CÓDIGO HOY ─── */
+.codigo-hoy{
+  background:linear-gradient(135deg,rgba(26,115,232,0.3),rgba(74,158,255,0.15));
+  border:1.5px solid rgba(26,115,232,0.4);border-radius:16px;
+  padding:18px;text-align:center;margin-bottom:14px;
+}
+.codigo-hoy-label{font-size:11px;color:rgba(255,255,255,0.5);text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;}
+.codigo-hoy-val{font-size:26px;font-weight:900;color:#4a9eff;letter-spacing:.05em;font-family:'Courier New',monospace;}
+.codigo-hoy-vence{font-size:11px;color:rgba(255,255,255,0.4);margin-top:4px;}
+
+/* ─── INPUTS ─── */
+.inp{
+  width:100%;padding:12px 14px;border-radius:12px;
+  border:1.5px solid rgba(255,255,255,0.15);background:rgba(255,255,255,0.08);
+  color:#fff;font-family:'Nunito',sans-serif;font-size:15px;font-weight:600;
+  margin-bottom:10px;
+}
+.inp:focus{outline:none;border-color:rgba(255,255,255,0.35);}
+.inp::placeholder{color:rgba(255,255,255,0.3);}
+
+select.inp{cursor:pointer;}
+select.inp option{background:#1a1a2e;color:#fff;}
+
+/* ─── TIPO BADGE ─── */
+.tipo-selector{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;}
+.tipo-btn{
+  padding:10px 8px;border-radius:12px;border:2px solid rgba(255,255,255,0.15);
+  background:rgba(255,255,255,0.05);color:rgba(255,255,255,0.6);
+  font-family:'Nunito',sans-serif;font-size:13px;font-weight:800;cursor:pointer;
+  text-align:center;transition:all .2s;
+}
+.tipo-btn.activo.completo{border-color:#4a7c59;background:rgba(74,124,89,0.25);color:#6faa80;}
+.tipo-btn.activo.pro{border-color:#d4a847;background:rgba(212,168,71,0.2);color:#d4a847;}
+
+/* ─── RESULTADO ─── */
+.resultado{
+  display:none;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);
+  border-radius:14px;padding:16px;margin-top:10px;
+}
+.resultado.show{display:block;}
+.resultado-label{font-size:11px;color:rgba(255,255,255,0.4);text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px;}
+.resultado-codigo{
+  font-size:22px;font-weight:900;color:#fff;font-family:'Courier New',monospace;
+  letter-spacing:.06em;margin-bottom:10px;
+}
+.resultado-tipo{
+  display:inline-block;padding:3px 12px;border-radius:20px;font-size:11px;font-weight:800;
+  margin-bottom:10px;
+}
+.resultado-tipo.completo{background:rgba(74,124,89,0.3);color:#6faa80;border:1px solid rgba(74,124,89,0.4);}
+.resultado-tipo.pro{background:rgba(212,168,71,0.25);color:#d4a847;border:1px solid rgba(212,168,71,0.4);}
+
+/* ─── BTNS ─── */
+.btn-principal{
+  width:100%;background:linear-gradient(135deg,#1a73e8,#4a9eff);color:white;
+  border:none;padding:13px;border-radius:12px;font-family:'Nunito',sans-serif;
+  font-size:15px;font-weight:900;cursor:pointer;margin-bottom:8px;
+}
+.btn-secundario{
+  width:100%;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.15);
+  color:rgba(255,255,255,0.8);padding:12px;border-radius:12px;
+  font-family:'Nunito',sans-serif;font-size:14px;font-weight:700;cursor:pointer;
+  margin-bottom:8px;
+}
+.btn-copiar{
+  width:100%;background:rgba(212,168,71,0.2);border:1px solid rgba(212,168,71,0.4);
+  color:#d4a847;padding:10px;border-radius:10px;font-family:'Nunito',sans-serif;
+  font-size:13px;font-weight:800;cursor:pointer;
+}
+.btn-firebase{
+  width:100%;background:linear-gradient(135deg,#ff6f00,#ffa000);color:#1a0a00;
+  border:none;padding:13px;border-radius:12px;font-family:'Nunito',sans-serif;
+  font-size:15px;font-weight:900;cursor:pointer;margin-bottom:8px;
+}
+
+/* ─── HISTORIAL ─── */
+.hist-item{
+  background:rgba(255,255,255,0.04);border-radius:12px;padding:12px 14px;
+  margin-bottom:8px;display:flex;align-items:center;gap:12px;
+  border:1px solid rgba(255,255,255,0.07);
+}
+.hist-codigo{font-size:14px;font-weight:900;font-family:'Courier New',monospace;flex:1;}
+.hist-badge{
+  font-size:10px;font-weight:800;padding:3px 8px;border-radius:20px;white-space:nowrap;
+}
+.hist-badge.pro{background:rgba(212,168,71,0.25);color:#d4a847;}
+.hist-badge.completo{background:rgba(74,124,89,0.25);color:#6faa80;}
+.hist-badge.clase{background:rgba(26,115,232,0.25);color:#4a9eff;}
+.hist-usos{font-size:11px;color:rgba(255,255,255,0.4);}
+.hist-btn-copy{
+  background:none;border:1px solid rgba(255,255,255,0.15);color:rgba(255,255,255,0.6);
+  padding:5px 10px;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;
+  font-family:'Nunito',sans-serif;flex-shrink:0;
+}
+
+/* ─── DIVIDER ─── */
+hr.div{border:none;border-top:1px solid rgba(255,255,255,0.07);margin:4px 0 16px;}
+
+/* ─── TOAST ─── */
+#toast{
+  position:fixed;bottom:30px;left:50%;transform:translateX(-50%) translateY(80px);
+  background:#1e293b;color:#fff;padding:12px 22px;border-radius:99px;
+  font-size:14px;font-weight:700;z-index:9999;transition:transform .35s ease;
+  box-shadow:0 4px 20px rgba(0,0,0,0.4);white-space:nowrap;pointer-events:none;
+}
+#toast.show{transform:translateX(-50%) translateY(0);}
+
+/* ─── MSG ─── */
+.msg{font-size:12px;min-height:16px;margin-top:4px;}
+.msg.ok{color:#6faa80;} .msg.err{color:#ff6b6b;}
+
+@media(min-width:500px){.stats-grid{grid-template-columns:repeat(3,1fr);}}
+</style>
+</head>
+<body>
+
+<!-- ═══════════════════════════════ LOGIN ═══════════════════════════════ -->
+<div id="login-wrap">
+  <div class="login-card">
+    <div class="login-logo">🎓</div>
+    <div class="login-titulo">Panel de Maestra</div>
+    <div class="login-sub">Mi Costeo — Solo para ti</div>
+    <input type="password" id="inp-pin" class="inp-pin" maxlength="8" placeholder="••••"
+      onkeydown="if(event.key==='Enter') entrar()">
+    <div class="msg-login" id="msg-login"></div>
+    <button class="btn-entrar" onclick="entrar()">🔐 Entrar</button>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════ PANEL ═══════════════════════════════ -->
+<div id="panel-wrap">
+
+  <div class="topbar">
+    <div class="topbar-titulo">🎓 Panel de Maestra</div>
+    <button class="btn-salir" onclick="salir()">Salir</button>
+  </div>
+
+  <div class="contenido">
+
+    <!-- ESTADÍSTICAS FIREBASE -->
+    <div class="stats-grid">
+      <div class="stat">
+        <div class="stat-num" id="stat-total">—</div>
+        <div class="stat-label">Códigos creados</div>
+      </div>
+      <div class="stat">
+        <div class="stat-num" id="stat-activos">—</div>
+        <div class="stat-label">Activos</div>
+      </div>
+      <div class="stat">
+        <div class="stat-num" id="stat-usos">—</div>
+        <div class="stat-label">Total activaciones</div>
+      </div>
+    </div>
+
+    <!-- CÓDIGO DE CLASE HOY -->
+    <div class="card">
+      <div class="card-header">
+        <div class="card-icon" style="background:linear-gradient(135deg,#1a73e8,#4a9eff);">📅</div>
+        <div>
+          <div class="card-titulo">Código de clase de hoy</div>
+          <div class="card-sub">Compártelo al inicio de cada sesión</div>
+        </div>
+      </div>
+      <div class="codigo-hoy">
+        <div class="codigo-hoy-label">Código de hoy</div>
+        <div class="codigo-hoy-val" id="codigo-hoy-val">—</div>
+        <div class="codigo-hoy-vence" id="codigo-hoy-vence"></div>
+      </div>
+      <button class="btn-copiar" onclick="copiarTexto(document.getElementById('codigo-hoy-val').textContent)">📋 Copiar código de hoy</button>
+    </div>
+
+    <!-- GENERAR CÓDIGO PERSONAL / PRO -->
+    <div class="card">
+      <div class="card-header">
+        <div class="card-icon" style="background:linear-gradient(135deg,#d4a847,#f0c060);">🔑</div>
+        <div>
+          <div class="card-titulo">Generar código para clienta</div>
+          <div class="card-sub">Versión Completa ($149) o Pro ($299)</div>
+        </div>
+      </div>
+
+      <label style="font-size:12px;color:rgba(255,255,255,0.5);font-weight:700;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:6px;">Nombre de la clienta:</label>
+      <input type="text" id="inp-nombre" class="inp" placeholder="Ej: Rosa"
+        oninput="this.value=this.value.toUpperCase().replace(/[^A-Z]/g,'')"
+        onkeydown="if(event.key==='Enter') generarPersonal()">
+
+      <label style="font-size:12px;color:rgba(255,255,255,0.5);font-weight:700;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:6px;">Tipo de licencia:</label>
+      <div class="tipo-selector">
+        <button id="btn-completo" class="tipo-btn activo completo" onclick="seleccionarTipo('completo')">
+          🍞 Completa<br><span style="font-size:10px;font-weight:600;">$149 MXN</span>
+        </button>
+        <button id="btn-pro" class="tipo-btn pro" onclick="seleccionarTipo('pro')">
+          🚀 Pro<br><span style="font-size:10px;font-weight:600;">$299 MXN</span>
+        </button>
+      </div>
+
+      <label style="font-size:12px;color:rgba(255,255,255,0.5);font-weight:700;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:6px;">Límite de activaciones:</label>
+      <select id="inp-limite" class="inp">
+        <option value="1">1 dispositivo (más común)</option>
+        <option value="2">2 dispositivos</option>
+        <option value="3">3 dispositivos</option>
+        <option value="5">5 dispositivos</option>
+      </select>
+
+      <button class="btn-principal" onclick="generarYSubirFirebase()">⚡ Generar y guardar en Firebase</button>
+      <button class="btn-secundario" onclick="soloGenerar()">🔢 Solo generar (sin guardar)</button>
+
+      <div class="resultado" id="res-personal">
+        <div class="resultado-label">Código generado</div>
+        <div class="resultado-codigo" id="codigo-personal-val"></div>
+        <div id="res-tipo-badge"></div>
+        <div id="res-firebase-estado" style="font-size:12px;color:rgba(255,255,255,0.5);margin-bottom:10px;"></div>
+        <button class="btn-copiar" onclick="copiarTexto(document.getElementById('codigo-personal-val').textContent)">📋 Copiar código</button>
+        <button class="btn-secundario" style="margin-top:8px;" onclick="compartirWhatsApp()">💬 Enviar por WhatsApp</button>
+      </div>
+      <div class="msg" id="msg-personal"></div>
+    </div>
+
+    <!-- CÓDIGO PARA FECHA ESPECÍFICA -->
+    <div class="card">
+      <div class="card-header">
+        <div class="card-icon" style="background:linear-gradient(135deg,#9c27b0,#ce93d8);">📆</div>
+        <div>
+          <div class="card-titulo">Código para otra fecha</div>
+          <div class="card-sub">Para clases futuras o pasadas</div>
+        </div>
+      </div>
+      <input type="date" id="inp-fecha" class="inp">
+      <button class="btn-secundario" onclick="generarFecha()">📅 Generar código de fecha</button>
+      <div class="resultado" id="res-fecha">
+        <div class="resultado-label">Código de clase</div>
+        <div class="resultado-codigo" id="codigo-fecha-val"></div>
+        <button class="btn-copiar" onclick="copiarTexto(document.getElementById('codigo-fecha-val').textContent)" style="margin-top:6px;">📋 Copiar</button>
+      </div>
+    </div>
+
+    <!-- HISTORIAL DE CÓDIGOS FIREBASE -->
+    <div class="card">
+      <div class="card-header">
+        <div class="card-icon" style="background:linear-gradient(135deg,#4a7c59,#6faa80);">📋</div>
+        <div>
+          <div class="card-titulo">Historial de códigos</div>
+          <div class="card-sub">Todos los códigos en Firebase</div>
+        </div>
+      </div>
+      <button class="btn-firebase" onclick="cargarHistorial()">🔄 Cargar desde Firebase</button>
+      <div id="historial-lista">
+        <div style="text-align:center;color:rgba(255,255,255,0.3);font-size:13px;padding:16px;">
+          Toca el botón para cargar
+        </div>
+      </div>
+    </div>
+
+    <!-- CAMBIAR PIN -->
+    <div class="card">
+      <div class="card-header">
+        <div class="card-icon" style="background:linear-gradient(135deg,#555,#888);">🔐</div>
+        <div>
+          <div class="card-titulo">Cambiar mi PIN</div>
+          <div class="card-sub">PIN actual por defecto: 1234</div>
+        </div>
+      </div>
+      <input type="password" id="inp-pin-nuevo" class="inp" placeholder="Nuevo PIN (4-8 dígitos)" maxlength="8">
+      <input type="password" id="inp-pin-confirmar" class="inp" placeholder="Confirmar nuevo PIN" maxlength="8">
+      <button class="btn-secundario" onclick="cambiarPin()">💾 Guardar nuevo PIN</button>
+      <div class="msg" id="msg-pin"></div>
+    </div>
+
+    <div style="text-align:center;font-size:11px;color:rgba(255,255,255,0.2);margin-top:8px;">
+      Mi Costeo · Panel de Maestra v2.0 · MRG-MICOSTEO-2026-MX
+    </div>
+
+  </div><!-- /contenido -->
+</div><!-- /panel-wrap -->
+
+<div id="toast"></div>
+
+<script>
+// ═══════════════════════════════════════════════════
+// CONSTANTES
+// ═══════════════════════════════════════════════════
+const SALT        = 'MICOSTEO2026';
+const PIN_DEFAULT = '1234';
+const SESSION_HRS = 8;
+let tipoSeleccionado = 'completo';
+
+// ═══════════════════════════════════════════════════
+// TOAST
+// ═══════════════════════════════════════════════════
+function toast(msg, ms=2500){
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), ms);
+}
+
+// ═══════════════════════════════════════════════════
+// PIN / SESIÓN
+// ═══════════════════════════════════════════════════
+function getPin(){ return localStorage.getItem('pm_pin') || PIN_DEFAULT; }
+
+window.addEventListener('load', () => {
+  const sesion = localStorage.getItem('pm_sesion');
+  if(sesion && Date.now() < parseInt(sesion)){
+    mostrarPanel();
+  }
+  // Set fecha default a hoy
+  const hoy = new Date().toISOString().split('T')[0];
+  document.getElementById('inp-fecha').value = hoy;
+});
+
+function entrar(){
+  const pin = document.getElementById('inp-pin').value;
+  const msg = document.getElementById('msg-login');
+  if(pin === getPin()){
+    localStorage.setItem('pm_sesion', Date.now() + SESSION_HRS*3600*1000);
+    mostrarPanel();
+  } else {
+    msg.textContent = '❌ PIN incorrecto';
+    document.getElementById('inp-pin').value = '';
+    setTimeout(() => msg.textContent='', 2500);
+  }
+}
+
+function salir(){
+  localStorage.removeItem('pm_sesion');
+  document.getElementById('panel-wrap').style.display = 'none';
+  document.getElementById('login-wrap').style.display = 'flex';
+  document.getElementById('inp-pin').value = '';
+}
+
+function mostrarPanel(){
+  document.getElementById('login-wrap').style.display = 'none';
+  document.getElementById('panel-wrap').style.display = 'block';
+  renderCodigoHoy();
+  cargarStats();
+}
+
+function cambiarPin(){
+  const nuevo    = document.getElementById('inp-pin-nuevo').value;
+  const confirm  = document.getElementById('inp-pin-confirmar').value;
+  const msg      = document.getElementById('msg-pin');
+  if(nuevo.length < 4){ msg.className='msg err'; msg.textContent='⚠️ Mínimo 4 dígitos'; return; }
+  if(nuevo !== confirm){ msg.className='msg err'; msg.textContent='❌ Los PINs no coinciden'; return; }
+  localStorage.setItem('pm_pin', nuevo);
+  msg.className='msg ok'; msg.textContent='✅ PIN actualizado correctamente';
+  document.getElementById('inp-pin-nuevo').value='';
+  document.getElementById('inp-pin-confirmar').value='';
+  setTimeout(() => msg.textContent='', 3000);
+}
+
+// ═══════════════════════════════════════════════════
+// CÓDIGO DE CLASE
+// ═══════════════════════════════════════════════════
+function generarCodigoClase(fecha){
+  const d  = fecha || new Date();
+  const dd   = String(d.getDate()).padStart(2,'0');
+  const mm   = String(d.getMonth()+1).padStart(2,'0');
+  const yyyy = d.getFullYear();
+  return `CLASE-${dd}${mm}${yyyy}`;
+}
+
+function renderCodigoHoy(){
+  const hoy    = new Date();
+  const codigo = generarCodigoClase(hoy);
+  const manana = new Date(hoy); manana.setDate(manana.getDate()+1);
+  document.getElementById('codigo-hoy-val').textContent = codigo;
+  document.getElementById('codigo-hoy-vence').textContent =
+    `Válido solo hoy · Vence a las 23:59`;
+}
+
+function generarFecha(){
+  const val = document.getElementById('inp-fecha').value;
+  if(!val){ toast('⚠️ Selecciona una fecha'); return; }
+  const [yyyy,mm,dd] = val.split('-');
+  const fecha = new Date(parseInt(yyyy), parseInt(mm)-1, parseInt(dd));
+  const codigo = generarCodigoClase(fecha);
+  document.getElementById('codigo-fecha-val').textContent = codigo;
+  document.getElementById('res-fecha').classList.add('show');
+}
+
+// ═══════════════════════════════════════════════════
+// TIPO DE LICENCIA
+// ═══════════════════════════════════════════════════
+function seleccionarTipo(tipo){
+  tipoSeleccionado = tipo;
+  document.getElementById('btn-completo').className =
+    'tipo-btn completo' + (tipo==='completo' ? ' activo' : '');
+  document.getElementById('btn-pro').className =
+    'tipo-btn pro' + (tipo==='pro' ? ' activo' : '');
+}
+
+// ═══════════════════════════════════════════════════
+// GENERAR CÓDIGO PERSONAL
+// ═══════════════════════════════════════════════════
+function generarCodigoPersonal(nombre){
+  const n    = nombre.trim().toUpperCase().replace(/\s+/g,'').substring(0,8);
+  const base = n + SALT;
+  let h = 0;
+  for(let i=0; i<base.length; i++){
+    h = ((h<<5)-h) + base.charCodeAt(i);
+    h |= 0;
+  }
+  const parte1 = n.substring(0,4).padEnd(4,'X');
+  const parte2 = Math.abs(h%9000+1000).toString();
+  return parte1 + '-' + parte2;
+}
+
+function mostrarResultadoPersonal(codigo, tipo, firebaseOk){
+  const res  = document.getElementById('res-personal');
+  const val  = document.getElementById('codigo-personal-val');
+  const badge= document.getElementById('res-tipo-badge');
+  const fbst = document.getElementById('res-firebase-estado');
+
+  val.textContent = codigo;
+  badge.innerHTML = tipo === 'pro'
+    ? '<span class="resultado-tipo pro">🚀 Versión Pro — $299 MXN</span>'
+    : '<span class="resultado-tipo completo">🍞 Versión Completa — $149 MXN</span>';
+
+  if(firebaseOk === true)
+    fbst.innerHTML = '✅ <span style="color:#6faa80;">Guardado en Firebase correctamente</span>';
+  else if(firebaseOk === false)
+    fbst.innerHTML = '⚠️ <span style="color:#f39c12;">No se pudo guardar en Firebase — solo local</span>';
+  else
+    fbst.innerHTML = '📴 <span style="color:rgba(255,255,255,0.4);">Generado sin guardar en Firebase</span>';
+
+  res.classList.add('show');
+}
+
+async function generarYSubirFirebase(){
+  const nombre = document.getElementById('inp-nombre').value.trim().toUpperCase();
+  const msg    = document.getElementById('msg-personal');
+  if(!nombre){ msg.className='msg err'; msg.textContent='⚠️ Escribe el nombre'; return; }
+
+  const codigo = generarCodigoPersonal(nombre);
+  const limite = parseInt(document.getElementById('inp-limite').value);
+  const tipo   = tipoSeleccionado;
+
+  msg.className='msg'; msg.textContent='🔄 Guardando en Firebase…';
+
+  try {
+    await _db.collection('codigos').doc(codigo).set({
+      codigo,
+      tipo,          // 'completo' | 'pro'
+      limite,
+      usos: 0,
+      activo: true,
+      nombre,
+      activaciones: [],
+      creadoEn: firebase.firestore.FieldValue.serverTimestamp(),
+    });
+    msg.className='msg ok'; msg.textContent='';
+    toast('✅ Código guardado en Firebase');
+    mostrarResultadoPersonal(codigo, tipo, true);
+    cargarStats(); // actualizar contadores
+  } catch(e){
+    console.error(e);
+    msg.className='msg err'; msg.textContent='⚠️ Error Firebase — código generado localmente';
+    mostrarResultadoPersonal(codigo, tipo, false);
+  }
+}
+
+function soloGenerar(){
+  const nombre = document.getElementById('inp-nombre').value.trim().toUpperCase();
+  const msg    = document.getElementById('msg-personal');
+  if(!nombre){ msg.className='msg err'; msg.textContent='⚠️ Escribe el nombre'; return; }
+  const codigo = generarCodigoPersonal(nombre);
+  msg.textContent='';
+  mostrarResultadoPersonal(codigo, tipoSeleccionado, null);
+}
+
+// ═══════════════════════════════════════════════════
+// COPIAR / COMPARTIR
+// ═══════════════════════════════════════════════════
+function copiarTexto(txt){
+  navigator.clipboard.writeText(txt).then(() => toast('📋 Copiado')).catch(() => {
+    const el = document.createElement('textarea');
+    el.value = txt; document.body.appendChild(el); el.select();
+    document.execCommand('copy'); document.body.removeChild(el);
+    toast('📋 Copiado');
+  });
+}
+
+function compartirWhatsApp(){
+  const codigo = document.getElementById('codigo-personal-val').textContent;
+  const tipo   = tipoSeleccionado;
+  const version= tipo === 'pro' ? 'Pro 🚀 ($299 MXN)' : 'Completa 🍞 ($149 MXN)';
+  const msg = encodeURIComponent(
+    `¡Hola! Aquí está tu código para activar Mi Costeo Versión ${version}:\n\n🔑 *${codigo}*\n\nAbra la app, toca "Activar" y escribe este código. ¡Listo! 🎉\n\nCualquier duda me dices 💬`
+  );
+  window.open(`https://wa.me/?text=${msg}`, '_blank');
+}
+
+// ═══════════════════════════════════════════════════
+// FIREBASE — ESTADÍSTICAS
+// ═══════════════════════════════════════════════════
+async function cargarStats(){
+  try {
+    const snap = await _db.collection('codigos').get();
+    let total=0, activos=0, usosTot=0;
+    snap.forEach(doc => {
+      const d = doc.data();
+      if(d.creadoEn) { // solo códigos personales, no CLASE-
+        total++;
+        if(d.activo !== false) activos++;
+        usosTot += (d.usos||0);
+      }
+    });
+    document.getElementById('stat-total').textContent  = total;
+    document.getElementById('stat-activos').textContent = activos;
+    document.getElementById('stat-usos').textContent   = usosTot;
+  } catch(e){
+    ['stat-total','stat-activos','stat-usos'].forEach(id =>
+      document.getElementById(id).textContent = '—');
+  }
+}
+
+// ═══════════════════════════════════════════════════
+// FIREBASE — HISTORIAL
+// ═══════════════════════════════════════════════════
+async function cargarHistorial(){
+  const el = document.getElementById('historial-lista');
+  el.innerHTML = '<div style="text-align:center;color:rgba(255,255,255,0.4);font-size:13px;padding:12px;">🔄 Cargando…</div>';
+  try {
+    const snap = await _db.collection('codigos')
+      .orderBy('creadoEn','desc')
+      .limit(30)
+      .get();
+
+    if(snap.empty){ el.innerHTML='<div style="text-align:center;color:rgba(255,255,255,0.3);font-size:13px;padding:16px;">Sin códigos aún</div>'; return; }
+
+    el.innerHTML = '';
+    snap.forEach(doc => {
+      const d = doc.data();
+      const tipo  = d.tipo || 'completo';
+      const usos  = d.usos || 0;
+      const limite= d.limite || 1;
+      const activo= d.activo !== false;
+      const nombre= d.nombre || '';
+
+      const div = document.createElement('div');
+      div.className = 'hist-item';
+      div.style.opacity = activo ? '1' : '0.5';
+      div.innerHTML = `
+        <div style="flex:1;min-width:0;">
+          <div class="hist-codigo">${doc.id}</div>
+          <div class="hist-usos">${nombre ? nombre+' · ' : ''}${usos}/${limite} usos · ${activo ? '✅ activo' : '🔴 inactivo'}</div>
+        </div>
+        <span class="hist-badge ${tipo}">${tipo==='pro' ? '🚀 Pro' : '🍞 Completa'}</span>
+        <button class="hist-btn-copy" onclick="copiarTexto('${doc.id}')">📋</button>
+        ${activo ? `<button class="hist-btn-copy" style="color:#ff6b6b;border-color:rgba(255,100,100,0.3);" onclick="desactivarCodigo('${doc.id}',this)">🚫</button>` : ''}
+      `;
+      el.appendChild(div);
+    });
+  } catch(e){
+    el.innerHTML = `<div style="text-align:center;color:#ff6b6b;font-size:13px;padding:12px;">❌ Error al cargar: ${e.message}</div>`;
+  }
+}
+
+async function desactivarCodigo(codigo, btn){
+  if(!confirm(`¿Desactivar el código ${codigo}?`)) return;
+  try {
+    await _db.collection('codigos').doc(codigo).update({ activo: false });
+    toast('🔴 Código desactivado');
+    cargarHistorial();
+    cargarStats();
+  } catch(e){
+    toast('❌ Error al desactivar');
+  }
+}
+</script>
+</body>
+</html>
