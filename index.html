@@ -1,0 +1,3791 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>Mi Costeo 🍞 v2 — Para emprendedoras del hogar</title>
+<link rel="manifest" id="pwa-manifest">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Mi Costeo">
+<meta name="theme-color" content="#7c4f2f">
+<meta name="description" content="Calcula el precio justo de tus recetas — app para emprendedoras de alimentos en México">
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&family=Lora:ital,wght@0,600;1,400&display=swap" rel="stylesheet">
+<!-- Firebase compat -->
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyBU0XOCvWN_F2Zq9o7nXey5-309I9Qndfc",
+  authDomain: "mi-costeo.firebaseapp.com",
+  projectId: "mi-costeo",
+  storageBucket: "mi-costeo.firebasestorage.app",
+  messagingSenderId: "137521853425",
+  appId: "1:137521853425:web:c62249a7b320f48a4b4a50"
+};
+firebase.initializeApp(firebaseConfig);
+const _db = firebase.firestore();
+
+window._fb = {
+  async verificarCodigo(codigo){
+    try {
+      const snap = await _db.collection('codigos').doc(codigo).get();
+      if(!snap.exists) return { ok: false, msg: 'Código no encontrado' };
+      const data = snap.data();
+      if(data.activo === false) return { ok: false, msg: 'Este código ha sido desactivado' };
+      if(data.limite && data.usos >= data.limite) return { ok: false, msg: 'Este código ya alcanzó el límite de activaciones' };
+      return { ok: true, data };
+    } catch(e) {
+      return { ok: false, msg: 'Sin conexión — verifica tu internet', offline: true };
+    }
+  },
+  async registrarActivacion(codigo, dispositivo){
+    try {
+      const ref  = _db.collection('codigos').doc(codigo);
+      const snap = await ref.get();
+      if(!snap.exists) return false;
+      const data = snap.data();
+      const usos = (data.usos||0)+1;
+      const activaciones = data.activaciones||[];
+      activaciones.push({ dispositivo, fecha: new Date().toISOString(), userAgent: navigator.userAgent.substring(0,100) });
+      await ref.update({ usos, activaciones, ultimaActivacion: firebase.firestore.FieldValue.serverTimestamp() });
+      return true;
+    } catch(e){ return false; }
+  }
+};
+window._fbListo = true;
+
+// ─── obtener tipo de licencia del código ───────────────
+window._fb.obtenerTipoLicencia = async function(codigo){
+  try {
+    const snap = await _db.collection('codigos').doc(codigo).get();
+    if(!snap.exists) return 'completo'; // fallback
+    return snap.data().tipo || 'completo'; // 'completo' | 'pro'
+  } catch(e){ return 'completo'; }
+};
+</script>
+
+<!-- CryptoJS AES para cifrado de datos locales -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js"></script>
+<script>
+// ═══════════════════════════════════════════════════════
+// ENCRIPTACIÓN AES-256 — datos locales cifrados
+// Clave derivada del código de activación de la usuaria
+// ═══════════════════════════════════════════════════════
+const AES_SALT = 'MC2026-MX-SALT-'; // prefijo fijo + código personal
+
+function _aesKey(){
+  const codigo = localStorage.getItem('mc_activada') || 'DEMO-KEY';
+  return AES_SALT + codigo;
+}
+
+function cifrar(data){
+  try {
+    const json = JSON.stringify(data);
+    return CryptoJS.AES.encrypt(json, _aesKey()).toString();
+  } catch(e){ return JSON.stringify(data); }
+}
+
+function descifrar(cipher){
+  try {
+    // Si empieza con '[' o '{' es JSON plano sin cifrar (migración)
+    if(cipher && (cipher[0] === '[' || cipher[0] === '{')) return JSON.parse(cipher);
+    const bytes = CryptoJS.AES.decrypt(cipher, _aesKey());
+    return JSON.parse(bytes.toString(CryptoJS.enc.Utf8));
+  } catch(e){
+    try { return JSON.parse(cipher); } catch(e2){ return null; }
+  }
+}
+
+function lsSet(key, data){ localStorage.setItem(key, cifrar(data)); }
+function lsGet(key){ const v = localStorage.getItem(key); if(!v) return null; return descifrar(v); }
+</script>
+<style>
+:root {
+  --crema: #fdf6ee;
+  --crema2: #f5ead8;
+  --cafe: #7c4f2f;
+  --cafe-claro: #a8714a;
+  --terracota: #c95e3a;
+  --terracota-claro: #f0856a;
+  --verde: #4a7c59;
+  --verde-claro: #6faa80;
+  --azul: #3a6b8a;
+  --texto: #3a2a1a;
+  --texto2: #6b4e35;
+  --borde: #e0cbb0;
+  --blanco: #fffdf9;
+  --sombra: rgba(124,79,47,0.12);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--crema);
+  color: var(--texto);
+  font-family: 'Nunito', sans-serif;
+  min-height: 100vh;
+  font-size: 15px;
+}
+
+/* ── HEADER ── */
+header {
+  background: linear-gradient(135deg, var(--cafe) 0%, var(--cafe-claro) 100%);
+  padding: 16px 20px;
+  display: flex; align-items: center; justify-content: space-between;
+  box-shadow: 0 3px 12px var(--sombra);
+  position: sticky; top: 0; z-index: 100;
+}
+.logo { display: flex; align-items: center; gap: 10px; }
+.logo-emoji { font-size: 28px; }
+.logo-titulo { font-family: 'Lora', serif; font-size: 20px; color: #fff; line-height: 1.1; }
+.logo-sub { font-size: 11px; color: rgba(255,255,255,0.75); font-style: italic; }
+nav { display: flex; gap: 6px; flex-wrap: wrap; }
+.nav-btn {
+  background: rgba(255,255,255,0.15); border: 1.5px solid rgba(255,255,255,0.3);
+  color: rgba(255,255,255,0.9); padding: 8px 14px; border-radius: 20px;
+  cursor: pointer; font-family: 'Nunito', sans-serif; font-size: 13px; font-weight: 700;
+  transition: all 0.2s;
+}
+.nav-btn:hover, .nav-btn.active {
+  background: rgba(255,255,255,0.95); color: var(--cafe);
+}
+
+/* ── MAIN ── */
+main { max-width: 960px; margin: 0 auto; padding: 24px 16px 60px; }
+
+.view { display: none; }
+.view.active { display: block; animation: aparecer 0.3s ease; }
+@keyframes aparecer { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:translateY(0); } }
+
+/* ── CARDS DEL INICIO ── */
+.saludo {
+  background: linear-gradient(135deg, var(--terracota) 0%, var(--terracota-claro) 100%);
+  border-radius: 20px; padding: 24px 24px 20px;
+  color: white; margin-bottom: 24px;
+  box-shadow: 0 4px 20px rgba(201,94,58,0.3);
+  position: relative; overflow: hidden;
+}
+.saludo::after {
+  content: '🍳'; position: absolute; right: 20px; top: 50%;
+  transform: translateY(-50%); font-size: 64px; opacity: 0.2;
+}
+.saludo h1 { font-size: 22px; font-weight: 900; margin-bottom: 6px; }
+.saludo p { font-size: 14px; opacity: 0.9; }
+
+.stats-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 24px; }
+.stat {
+  background: var(--blanco); border: 1.5px solid var(--borde);
+  border-radius: 16px; padding: 16px 14px; text-align: center;
+  box-shadow: 0 2px 8px var(--sombra);
+}
+.stat-num { font-family: 'Lora', serif; font-size: 26px; color: var(--cafe); font-weight: 600; }
+.stat-txt { font-size: 11px; color: var(--texto2); margin-top: 2px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+
+.seccion-titulo {
+  font-size: 13px; font-weight: 800; text-transform: uppercase;
+  letter-spacing: 0.08em; color: var(--cafe-claro);
+  margin-bottom: 12px; padding-left: 4px;
+  display: flex; align-items: center; gap: 8px;
+}
+.seccion-titulo::after { content:''; flex:1; height:1.5px; background:var(--borde); border-radius:2px; }
+
+.recetas-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+
+.receta-card {
+  background: var(--blanco); border: 1.5px solid var(--borde);
+  border-radius: 18px; padding: 18px; cursor: pointer;
+  transition: all 0.2s; box-shadow: 0 2px 8px var(--sombra);
+  position: relative; overflow: hidden;
+}
+.receta-card:hover { transform: translateY(-3px); box-shadow: 0 6px 20px var(--sombra); border-color: var(--cafe-claro); }
+.receta-card-top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; }
+.receta-nombre { font-family: 'Lora', serif; font-size: 16px; font-weight: 600; color: var(--texto); line-height: 1.3; }
+.cat-badge {
+  font-size: 10px; font-weight: 800; padding: 3px 9px; border-radius: 20px;
+  text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap; margin-left: 6px;
+}
+.cat-plato    { background: #fff3e0; color: #b05a00; }
+.cat-postre   { background: #fce4ec; color: #c2185b; }
+.cat-bebida   { background: #e3f2fd; color: #1565c0; }
+.cat-panaderia{ background: #fff8e1; color: #f57f17; }
+
+.receta-piezas { font-size: 12px; color: var(--texto2); margin-bottom: 12px; }
+.receta-nums { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.rn { background: var(--crema2); border-radius: 10px; padding: 10px 10px 8px; }
+.rn-label { font-size: 10px; color: var(--texto2); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+.rn-val { font-size: 16px; font-weight: 800; margin-top: 2px; }
+.rn-val.verde { color: var(--verde); }
+.rn-val.cafe  { color: var(--cafe); }
+.rn-val.terra { color: var(--terracota); }
+.rn-val.azul  { color: var(--azul); }
+
+.card-botones { display: flex; gap: 8px; margin-top: 12px; }
+.btn-ver  { flex:1; background:var(--crema2); border:none; color:var(--cafe); padding:9px; border-radius:10px; font-size:12px; font-weight:700; cursor:pointer; transition:all 0.2s; font-family:'Nunito',sans-serif; }
+.btn-ver:hover { background:var(--borde); }
+.btn-editar { flex:1; background:var(--cafe); border:none; color:white; padding:9px; border-radius:10px; font-size:12px; font-weight:700; cursor:pointer; transition:all 0.2s; font-family:'Nunito',sans-serif; }
+.btn-editar:hover { background:var(--cafe-claro); }
+.btn-borrar { background:none; border:1.5px solid #e8b8b8; color:#c0392b; padding:9px 12px; border-radius:10px; font-size:12px; cursor:pointer; transition:all 0.2s; font-family:'Nunito',sans-serif; font-weight:700; }
+.btn-borrar:hover { background:#c0392b; color:white; }
+.btn-duplicar { background:none; border:1.5px solid #b8d4e8; color:#1a73e8; padding:9px 12px; border-radius:10px; font-size:12px; cursor:pointer; transition:all 0.2s; font-family:'Nunito',sans-serif; font-weight:700; }
+.btn-duplicar:hover { background:#1a73e8; color:white; }
+
+.vacio {
+  text-align:center; padding:50px 20px; color:var(--texto2);
+  background:var(--blanco); border:2px dashed var(--borde); border-radius:20px;
+}
+.vacio-emoji { font-size:48px; margin-bottom:12px; }
+.vacio-txt { font-family:'Lora',serif; font-size:18px; margin-bottom:6px; color:var(--cafe); }
+.vacio-sub { font-size:13px; margin-bottom:20px; }
+
+/* ── BOTÓN PRINCIPAL ── */
+.btn-principal {
+  background: linear-gradient(135deg, var(--terracota), var(--terracota-claro));
+  color: white; border: none; padding: 14px 28px; border-radius: 14px;
+  font-size: 15px; font-weight: 800; cursor: pointer;
+  font-family: 'Nunito', sans-serif; transition: all 0.2s;
+  box-shadow: 0 4px 14px rgba(201,94,58,0.35);
+  display: inline-flex; align-items: center; gap: 8px;
+}
+.btn-principal:hover { transform:translateY(-2px); box-shadow:0 6px 20px rgba(201,94,58,0.45); }
+.btn-secundario {
+  background: var(--blanco); color: var(--cafe); border: 2px solid var(--borde);
+  padding: 12px 22px; border-radius: 14px; font-size: 14px; font-weight: 700;
+  cursor: pointer; font-family: 'Nunito', sans-serif; transition: all 0.2s;
+}
+.btn-secundario:hover { border-color: var(--cafe-claro); }
+
+/* ── FORMULARIO ── */
+.form-wrap { max-width: 700px; margin: 0 auto; }
+
+.paso-bloque {
+  background: var(--blanco); border: 1.5px solid var(--borde);
+  border-radius: 20px; padding: 22px 20px; margin-bottom: 18px;
+  box-shadow: 0 2px 8px var(--sombra);
+}
+.paso-header {
+  display: flex; align-items: center; gap: 12px; margin-bottom: 16px;
+}
+.paso-num {
+  background: linear-gradient(135deg, var(--cafe), var(--cafe-claro));
+  color: white; width: 34px; height: 34px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 15px; font-weight: 900; flex-shrink: 0;
+}
+.paso-titulo { font-family: 'Lora', serif; font-size: 17px; font-weight: 600; color: var(--cafe); }
+.paso-desc { font-size: 12px; color: var(--texto2); margin-top: 1px; }
+
+.campo { margin-bottom: 14px; }
+.campo label {
+  display: block; font-size: 13px; font-weight: 700; color: var(--texto2);
+  margin-bottom: 5px;
+}
+.campo input, .campo select, .campo textarea {
+  width: 100%; padding: 11px 14px;
+  background: var(--crema); border: 1.5px solid var(--borde);
+  color: var(--texto); border-radius: 12px;
+  font-family: 'Nunito', sans-serif; font-size: 14px; font-weight: 600;
+  transition: border-color 0.2s;
+  -webkit-appearance: none;
+}
+.campo input:focus, .campo select:focus, .campo textarea:focus {
+  outline: none; border-color: var(--cafe-claro); background: var(--blanco);
+}
+.campo-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.campo-row.tres { grid-template-columns: 1fr 1fr 1fr; }
+
+.ayuda-txt {
+  font-size: 12px; color: var(--texto2); margin-top: 5px;
+  display: flex; align-items: flex-start; gap: 5px; line-height: 1.4;
+}
+.ayuda-txt::before { content:'💡'; font-size:13px; flex-shrink:0; }
+
+/* ── INGREDIENTES ── */
+.ing-header-row { display: none !important; }
+.ing-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin-bottom: 12px;
+  background: var(--blanco);
+  border: 1.5px solid var(--cafe-claro);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.merma-badge {
+  font-size: 10px; font-weight: 800; text-align: center;
+  padding: 3px 5px; border-radius: 6px; line-height: 1.2;
+}
+.merma-badge.cero { background: #e8f5e9; color: #2e7d32; }
+.merma-badge.baja { background: #fff8e1; color: #f57f17; }
+.merma-badge.alta { background: #fdecea; color: #c62828; }
+.ing-row input, .ing-row select {
+  width: 100%; padding: 7px 8px;
+  background: var(--blanco); border: 1.5px solid var(--borde);
+  border-radius: 8px; font-family: 'Nunito', sans-serif;
+  font-size: 13px; font-weight: 600; color: var(--texto);
+  -webkit-appearance: none;
+}
+.ing-row input:focus, .ing-row select:focus { outline:none; border-color:var(--cafe-claro); }
+.ing-costo {
+  font-size: 14px; font-weight: 800; color: var(--verde);
+  text-align: center; white-space: nowrap;
+}
+.ing-costo.error { color: var(--terracota); font-size: 11px; }
+.btn-quitar {
+  background: none; border: 1.5px solid #e8b8b8; color: #c0392b;
+  width: 28px; height: 28px; border-radius: 8px; cursor: pointer;
+  font-size: 14px; display: flex; align-items: center; justify-content: center;
+  transition: all 0.2s;
+}
+.btn-quitar:hover { background: #c0392b; color: white; }
+.btn-agregar-ing {
+  width: 100%; padding: 11px; background: none;
+  border: 2px dashed var(--borde); border-radius: 12px;
+  color: var(--cafe-claro); font-size: 13px; font-weight: 700;
+  cursor: pointer; font-family: 'Nunito', sans-serif; transition: all 0.2s;
+  margin-top: 4px;
+}
+.btn-agregar-ing:hover { border-color: var(--cafe); color: var(--cafe); background: var(--crema2); }
+.total-ing-row {
+  text-align: right; font-size: 13px; color: var(--texto2);
+  margin-top: 8px; font-weight: 700;
+}
+.total-ing-row span { color: var(--cafe); font-size: 16px; font-weight: 800; }
+
+/* ── COSTOS EXTRAS (acordeón) ── */
+.acordeon-btn {
+  width: 100%; background: var(--crema2); border: 1.5px solid var(--borde);
+  border-radius: 14px; padding: 13px 16px; cursor: pointer;
+  display: flex; align-items: center; justify-content: space-between;
+  font-family: 'Nunito', sans-serif; font-size: 14px; font-weight: 700;
+  color: var(--cafe); transition: all 0.2s; margin-bottom: 10px;
+}
+.acordeon-btn:hover { background: var(--borde); }
+.acordeon-btn .flecha { transition: transform 0.2s; font-size: 12px; }
+.acordeon-btn.abierto .flecha { transform: rotate(180deg); }
+.acordeon-cuerpo { display: none; padding: 4px 0; }
+.acordeon-cuerpo.abierto { display: block; }
+
+/* ── COSTOS SENCILLOS ── */
+.campo-dinero { position: relative; }
+.campo-dinero .signo {
+  position: absolute; left: 12px; top: 50%; transform: translateY(-50%);
+  color: var(--texto2); font-weight: 800; font-size: 14px; pointer-events: none;
+}
+.campo-dinero input { padding-left: 26px; }
+
+/* ── GANANCIA ASISTENTE ── */
+.ganancia-opciones { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0; }
+.ganancia-opcion {
+  background: var(--crema2); border: 2.5px solid var(--borde);
+  border-radius: 14px; padding: 12px 10px; text-align: center;
+  cursor: pointer; transition: all 0.2s;
+}
+.ganancia-opcion:hover { border-color: var(--cafe-claro); background: #fff3e0; }
+.ganancia-opcion.seleccionada { border-color: var(--verde); background: #e8f5e9; }
+.go-pct { font-size: 22px; font-weight: 900; color: var(--cafe); }
+.go-titulo { font-size: 11px; font-weight: 800; color: var(--texto2); margin: 2px 0 4px; text-transform: uppercase; }
+.go-desc { font-size: 10px; color: var(--texto2); line-height: 1.3; }
+.ganancia-custom { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.ganancia-custom input { width: 90px; }
+.ganancia-custom span { font-size: 13px; color: var(--texto2); font-weight: 600; }
+
+/* ── RESUMEN RESULTADO ── */
+.resultado {
+  background: linear-gradient(135deg, var(--cafe) 0%, var(--cafe-claro) 100%);
+  border-radius: 20px; padding: 24px; color: white;
+  box-shadow: 0 4px 20px rgba(124,79,47,0.35);
+  margin-top: 20px;
+}
+.resultado-titulo {
+  font-family: 'Lora', serif; font-size: 18px; margin-bottom: 16px;
+  opacity: 0.9; font-style: italic;
+}
+.resultado-fila {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.15);
+  font-size: 14px;
+}
+.resultado-fila:last-child { border-bottom: none; }
+.rf-label { opacity: 0.85; }
+.rf-val { font-weight: 800; }
+.resultado-precio {
+  margin-top: 14px; padding: 16px; background: rgba(255,255,255,0.15);
+  border-radius: 14px; text-align: center; border: 2px solid rgba(255,255,255,0.3);
+}
+.rp-label { font-size: 12px; opacity: 0.8; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700; }
+.rp-precio { font-family: 'Lora', serif; font-size: 38px; font-weight: 600; margin: 4px 0; }
+.rp-sub { font-size: 12px; opacity: 0.75; }
+.barra-wrap { margin-top: 14px; }
+.barra-label { font-size: 11px; opacity: 0.7; margin-bottom: 5px; text-transform: uppercase; letter-spacing: 0.06em; }
+.barra { height: 12px; border-radius: 99px; background: rgba(255,255,255,0.15); overflow: hidden; display: flex; }
+.barra-seg { height: 100%; transition: width 0.5s cubic-bezier(.4,0,.2,1); }
+.bs-ings    { background: #f9c784; }
+.bs-extras  { background: #f4a25a; }
+.bs-ganancia{ background: #6faa80; }
+.barra-leyenda { display: flex; gap: 14px; margin-top: 7px; flex-wrap: wrap; }
+.bl-item { display: flex; align-items: center; gap: 5px; font-size: 11px; opacity: 0.85; }
+.bl-dot { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+
+.form-acciones { display: flex; gap: 12px; justify-content: flex-end; padding-top: 8px; }
+
+/* ── MODAL ── */
+.modal-overlay {
+  display: none; position: fixed; inset: 0;
+  background: rgba(60,30,10,0.55); z-index: 300;
+  align-items: center; justify-content: center; padding: 20px;
+  backdrop-filter: blur(3px);
+}
+.modal-overlay.abierto { display: flex; }
+.modal {
+  background: var(--blanco); border-radius: 22px; padding: 26px;
+  max-width: 600px; width: 100%; max-height: 90vh; overflow-y: auto;
+  animation: aparecer 0.25s ease;
+  box-shadow: 0 20px 60px rgba(60,30,10,0.3);
+}
+.modal-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 18px; }
+.modal-nombre { font-family: 'Lora', serif; font-size: 22px; color: var(--cafe); font-weight: 600; }
+.modal-cerrar {
+  background: var(--crema2); border: none; width: 32px; height: 32px;
+  border-radius: 50%; cursor: pointer; font-size: 16px; color: var(--texto2);
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  transition: all 0.2s;
+}
+.modal-cerrar:hover { background: var(--borde); }
+.modal-fila {
+  display: flex; justify-content: space-between;
+  padding: 9px 0; border-bottom: 1px solid var(--borde); font-size: 14px;
+}
+.modal-fila:last-child { border-bottom: none; }
+.mf-label { color: var(--texto2); font-weight: 600; }
+.mf-val { font-weight: 800; color: var(--texto); }
+.modal-precio {
+  background: linear-gradient(135deg, var(--verde), var(--verde-claro));
+  border-radius: 14px; padding: 16px; text-align: center; color: white;
+  margin: 12px 0;
+}
+.mp-label { font-size: 11px; opacity: 0.85; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700; }
+.mp-precio { font-family: 'Lora', serif; font-size: 36px; font-weight: 600; }
+.mp-sub { font-size: 12px; opacity: 0.8; }
+.modal-sec {
+  font-size: 11px; font-weight: 800; text-transform: uppercase;
+  letter-spacing: 0.07em; color: var(--cafe-claro); margin: 16px 0 8px;
+}
+.modal-botones { display: flex; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
+
+/* ── TOAST ── */
+.toast {
+  position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(80px);
+  background: var(--cafe); color: white; padding: 13px 22px; border-radius: 14px;
+  font-size: 14px; font-weight: 700; box-shadow: 0 4px 20px var(--sombra);
+  transition: all 0.35s cubic-bezier(.4,0,.2,1); z-index: 999; white-space: nowrap;
+  opacity: 0;
+}
+.toast.visible { transform: translateX(-50%) translateY(0); opacity: 1; }
+
+/* ── RESPONSIVE ── */
+@media (max-width: 600px) {
+  .stats-row { grid-template-columns: 1fr 1fr 1fr; }
+  .campo-row, .campo-row.tres { grid-template-columns: 1fr; }
+  .ganancia-opciones { grid-template-columns: 1fr; }
+  .ing-header-row { display: none !important; }
+  .ing-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    padding: 0;
+    background: var(--blanco);
+    border: 1.5px solid var(--cafe-claro);
+    border-radius: 14px;
+    overflow: hidden;
+    margin-bottom: 12px;
+  }
+  .ing-row > * { width: 100%; }
+  .ing-nombre-mobile {
+    background: var(--cafe);
+    padding: 10px 12px;
+    border-radius: 0;
+  }
+  .ing-nombre-mobile input {
+    background: transparent !important;
+    border: none !important;
+    color: var(--crema) !important;
+    font-size: 15px !important;
+    font-weight: 800 !important;
+    width: 100%;
+    padding: 0 !important;
+  }
+  .ing-nombre-mobile input::placeholder { color: rgba(253,246,238,0.6) !important; }
+.sug-lista {
+  position: absolute;
+  top: 100%;
+  left: 0; right: 0;
+  background: #fff;
+  border-radius: 0 0 14px 14px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.15);
+  z-index: 999;
+  max-height: 200px;
+  overflow-y: auto;
+  border: 1.5px solid #e0cbb0;
+  border-top: none;
+}
+.sug-item {
+  padding: 10px 14px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  color: #2d2d2d;
+  border-bottom: 1px solid #f5ead8;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sug-item:last-child { border-bottom: none; }
+.sug-item:hover { background: #fdf3e8; }
+.sug-item:active { background: #f5ead8; }
+.sug-nombre { font-weight: 700; color: #5c3317; }
+.sug-detalle { font-size: 11px; color: #a8714a; font-weight: 600; }
+  .ing-fields-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1px;
+    background: var(--borde);
+  }
+  .ing-field-cell {
+    background: var(--crema);
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .ing-field-cell label {
+    font-size: 10px;
+    font-weight: 800;
+    color: var(--cafe-claro);
+    text-transform: uppercase;
+    letter-spacing: .04em;
+  }
+  .ing-field-cell input, .ing-field-cell select {
+    width: 100%;
+    padding: 7px 8px;
+    background: var(--blanco);
+    border: 1.5px solid var(--borde);
+    border-radius: 8px;
+    font-family: "Nunito", sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--texto);
+    -webkit-appearance: none;
+  }
+  .ing-footer-mobile {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    background: var(--crema2);
+    border-top: 1px solid var(--borde);
+  }
+  .modal-botones { flex-direction: column; }
+  .form-acciones { flex-direction: column-reverse; }
+  .btn-principal, .btn-secundario { width: 100%; text-align: center; justify-content: center; }
+}
+
+/* ── CONFIG ── */
+.config-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media(max-width:600px){ .config-grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<!-- ═══════ PANTALLA DE ACTIVACIÓN ═══════ -->
+<div id="pantalla-activacion" style="display:flex;align-items:flex-start;position:fixed;inset:0;z-index:9999;background:linear-gradient(160deg,#fdf6ee 0%,#f5ead8 100%);overflow-y:auto;">
+  <div style="max-width:420px;margin:0 auto;padding:40px 20px 60px;text-align:center;">
+    <div style="font-size:64px;margin-bottom:8px;">🍞</div>
+    <div style="font-family:'Lora',serif;font-size:28px;color:#7c4f2f;margin-bottom:6px;">Mi Costeo</div>
+    <div style="font-size:14px;color:#a8714a;margin-bottom:32px;font-style:italic;">Tu libreta de precios inteligente</div>
+
+    <!-- DEMO INFO -->
+    <div id="bloque-demo" style="background:#fff8f0;border:2px solid #e0cbb0;border-radius:18px;padding:20px;margin-bottom:20px;">
+      <div style="font-size:13px;color:#6b4e35;line-height:1.6;">
+        🎁 <strong style="color:#c95e3a;">Versión de prueba gratuita</strong><br>
+        Puedes guardar hasta <strong>3 recetas</strong> sin costo.<br>
+        Para recetas ilimitadas, activa tu app con un código.
+      </div>
+      <div style="margin-top:10px;background:#fdf6ee;border-radius:12px;padding:10px;">
+        <div id="demo-contador" style="font-size:22px;font-weight:900;color:#7c4f2f;">0 / 3</div>
+        <div style="font-size:11px;color:#a8714a;font-weight:700;">recetas usadas en demo</div>
+      </div>
+      <button onclick="usarDemo()" style="margin-top:14px;width:100%;padding:13px;background:linear-gradient(135deg,#c95e3a,#f0856a);color:white;border:none;border-radius:12px;font-family:'Nunito',sans-serif;font-size:15px;font-weight:800;cursor:pointer;">
+        Entrar con versión demo →
+      </button>
+    </div>
+
+    <!-- ACTIVACIÓN -->
+    <div style="background:white;border:2px solid #e0cbb0;border-radius:18px;padding:20px;box-shadow:0 4px 20px rgba(124,79,47,0.12);">
+      <div style="font-family:'Lora',serif;font-size:17px;color:#7c4f2f;margin-bottom:6px;">🔑 Tengo un código de activación</div>
+      <div style="font-size:12px;color:#a8714a;margin-bottom:14px;">Ingresa el código que recibiste al comprar la app</div>
+      <input id="inp-codigo" type="text" placeholder="Ej: ROSA-2847"
+        style="width:100%;padding:13px 16px;border:2px solid #e0cbb0;border-radius:12px;font-family:'Nunito',sans-serif;font-size:16px;font-weight:800;text-align:center;text-transform:uppercase;letter-spacing:0.1em;background:#fdf6ee;color:#3a2a1a;margin-bottom:10px;"
+        oninput="this.value=this.value.toUpperCase()">
+      <div id="msg-codigo" style="font-size:12px;min-height:18px;margin-bottom:10px;font-weight:700;"></div>
+      <button onclick="activar()" style="width:100%;padding:13px;background:linear-gradient(135deg,#4a7c59,#6faa80);color:white;border:none;border-radius:12px;font-family:'Nunito',sans-serif;font-size:15px;font-weight:800;cursor:pointer;">
+        ✅ Activar app completa
+      </button>
+    </div>
+
+    <div style="margin-top:20px;font-size:12px;color:#a8714a;line-height:1.6;">
+      ¿No tienes código? Escríbele a quien te compartió esta app<br>para obtener el tuyo. 💬
+    </div>
+    <div style="margin-top:24px;padding-top:16px;border-top:1px solid #e0cbb0;font-size:11px;color:#c4a882;line-height:1.7;">
+      © 2026 Mi Costeo · Todos los derechos reservados<br>
+      <span style="font-size:10px;opacity:0.7;">MRG-MICOSTEO-2026-MX</span>
+    </div>
+  </div>
+</div>
+
+
+<!-- BANNER PWA INSTALAR -->
+<!-- Banner PWA eliminado — instalación manual via botón en ajustes -->
+
+<header>
+  <div class="logo">
+    <span class="logo-emoji">🍞</span>
+    <div>
+      <div class="logo-titulo">Mi Costeo <span style="font-size:11px;background:rgba(255,255,255,0.25);padding:2px 8px;border-radius:10px;font-family:'Nunito',sans-serif;font-weight:800;vertical-align:middle;">v1.0</span></div>
+      <div class="logo-sub">Tu libreta de precios inteligente</div>
+    </div>
+  </div>
+  <nav>
+    <button class="nav-btn active" onclick="irA('inicio')">🏠 Inicio</button>
+    <button class="nav-btn" onclick="irA('nueva')">➕ Nueva receta</button>
+    <button class="nav-btn" onclick="irA('insumos')">🧺 Insumos</button>
+    <button class="nav-btn" onclick="irA('analisis')">📊 Análisis</button>
+    <button class="nav-btn" onclick="irA('config')">⚙️ Ajustes</button>
+  </nav>
+</header>
+
+<main>
+
+<!-- ═══════════════ INICIO ═══════════════ -->
+<!-- PANTALLA MAESTRA — solo para ti -->
+<div id="pantalla-maestra" style="display:none;position:fixed;inset:0;z-index:9998;background:linear-gradient(160deg,#1a1a2e 0%,#16213e 100%);overflow-y:auto;">
+  <div style="max-width:420px;margin:0 auto;padding:40px 24px 60px;">
+
+    <!-- Header -->
+    <div style="text-align:center;margin-bottom:32px;">
+      <div style="font-size:52px;margin-bottom:10px;">🎓</div>
+      <div style="font-size:26px;font-weight:900;color:#ffffff;letter-spacing:-.01em;">Panel de Maestra</div>
+      <div style="font-size:13px;color:rgba(255,255,255,0.55);margin-top:4px;">Mi Costeo — Solo para ti</div>
+    </div>
+
+    <!-- PIN entrada -->
+    <div id="maestra-login" style="">
+      <div style="background:rgba(255,255,255,0.07);border-radius:20px;padding:24px;margin-bottom:16px;">
+        <div style="font-size:13px;color:rgba(255,255,255,0.7);font-weight:700;margin-bottom:12px;text-align:center;">Escribe tu PIN para entrar</div>
+        <input id="inp-pin-maestra" type="password" maxlength="8" placeholder="••••"
+          style="width:100%;padding:16px;border-radius:14px;border:2px solid rgba(255,255,255,0.2);background:rgba(255,255,255,0.1);color:#ffffff;font-size:28px;font-weight:900;text-align:center;font-family:'Courier New',monospace;letter-spacing:.3em;box-sizing:border-box;"
+          onkeydown="if(event.key==='Enter') entrarPanelMaestra()">
+        <div id="msg-pin-maestra" style="font-size:12px;color:#ff6b6b;margin-top:8px;min-height:16px;text-align:center;"></div>
+      </div>
+      <button onclick="entrarPanelMaestra()"
+        style="width:100%;background:linear-gradient(135deg,#1a73e8,#4a9eff);color:white;border:none;padding:16px;border-radius:14px;font-family:'Nunito',sans-serif;font-size:17px;font-weight:900;cursor:pointer;margin-bottom:12px;">
+        🔐 Entrar
+      </button>
+      <button onclick="cerrarPanelMaestra()"
+        style="width:100%;background:transparent;color:rgba(255,255,255,0.4);border:1.5px solid rgba(255,255,255,0.15);padding:12px;border-radius:14px;font-family:'Nunito',sans-serif;font-size:14px;font-weight:700;cursor:pointer;">
+        ← Volver a la app
+      </button>
+    </div>
+
+    <!-- Panel visible tras PIN correcto -->
+    <div id="maestra-panel" style="display:none;">
+
+      <!-- Código de hoy -->
+      <div style="background:linear-gradient(135deg,#1a73e8,#0d47a1);border-radius:20px;padding:24px;margin-bottom:16px;text-align:center;">
+        <div style="font-size:11px;color:rgba(255,255,255,0.7);font-weight:800;text-transform:uppercase;letter-spacing:.1em;margin-bottom:8px;">🗓️ Código de hoy</div>
+        <div id="mp-codigo-hoy" style="font-size:36px;font-weight:900;color:#ffffff;letter-spacing:.12em;font-family:'Courier New',monospace;margin-bottom:6px;"></div>
+        <div id="mp-vence-hoy" style="font-size:12px;color:rgba(255,255,255,0.6);"></div>
+        <button onclick="copiarCodigo('mp-codigo-hoy')"
+          style="margin-top:14px;background:rgba(255,255,255,0.2);color:#ffffff;border:1.5px solid rgba(255,255,255,0.4);padding:10px 24px;border-radius:10px;font-family:'Nunito',sans-serif;font-size:14px;font-weight:800;cursor:pointer;">
+          📋 Copiar código
+        </button>
+      </div>
+
+      <!-- Generar código para otra fecha -->
+      <div style="background:rgba(255,255,255,0.07);border-radius:20px;padding:20px;margin-bottom:16px;">
+        <div style="font-size:13px;color:rgba(255,255,255,0.8);font-weight:800;margin-bottom:12px;">📅 Generar código para otra fecha</div>
+        <input type="date" id="mp-fecha-custom"
+          style="width:100%;padding:12px 14px;border-radius:12px;border:1.5px solid rgba(255,255,255,0.2);background:rgba(255,255,255,0.1);color:#ffffff;font-family:'Nunito',sans-serif;font-size:15px;font-weight:700;box-sizing:border-box;margin-bottom:10px;">
+        <button onclick="generarCodigoFecha()"
+          style="width:100%;background:rgba(255,255,255,0.15);color:#ffffff;border:1.5px solid rgba(255,255,255,0.3);padding:12px;border-radius:12px;font-family:'Nunito',sans-serif;font-size:15px;font-weight:800;cursor:pointer;margin-bottom:10px;">
+          ⚡ Generar
+        </button>
+        <div id="mp-codigo-custom" style="display:none;background:rgba(255,255,255,0.1);border-radius:12px;padding:14px;text-align:center;">
+          <div style="font-size:11px;color:rgba(255,255,255,0.6);margin-bottom:4px;">Código generado</div>
+          <div id="mp-codigo-custom-txt" style="font-size:28px;font-weight:900;color:#4a9eff;letter-spacing:.1em;font-family:'Courier New',monospace;"></div>
+          <button onclick="copiarCodigo('mp-codigo-custom-txt')"
+            style="margin-top:10px;background:rgba(74,158,255,0.3);color:#4a9eff;border:1.5px solid #4a9eff;padding:8px 20px;border-radius:10px;font-family:'Nunito',sans-serif;font-size:13px;font-weight:800;cursor:pointer;">
+            📋 Copiar
+          </button>
+        </div>
+      </div>
+
+      <!-- Cambiar PIN -->
+      <div style="background:rgba(255,255,255,0.07);border-radius:20px;padding:20px;margin-bottom:16px;">
+        <div style="font-size:13px;color:rgba(255,255,255,0.8);font-weight:800;margin-bottom:12px;">🔑 Cambiar mi PIN</div>
+        <input id="mp-pin-nuevo" type="password" maxlength="8" placeholder="Nuevo PIN"
+          style="width:100%;padding:12px 14px;border-radius:12px;border:1.5px solid rgba(255,255,255,0.2);background:rgba(255,255,255,0.1);color:#ffffff;font-family:'Nunito',sans-serif;font-size:18px;font-weight:900;text-align:center;letter-spacing:.2em;box-sizing:border-box;margin-bottom:8px;">
+        <input id="mp-pin-confirmar" type="password" maxlength="8" placeholder="Confirmar PIN"
+          style="width:100%;padding:12px 14px;border-radius:12px;border:1.5px solid rgba(255,255,255,0.2);background:rgba(255,255,255,0.1);color:#ffffff;font-family:'Nunito',sans-serif;font-size:18px;font-weight:900;text-align:center;letter-spacing:.2em;box-sizing:border-box;margin-bottom:10px;">
+        <button onclick="cambiarPin()"
+          style="width:100%;background:rgba(255,255,255,0.15);color:#ffffff;border:1.5px solid rgba(255,255,255,0.3);padding:12px;border-radius:12px;font-family:'Nunito',sans-serif;font-size:15px;font-weight:800;cursor:pointer;">
+          💾 Guardar PIN
+        </button>
+        <div id="mp-msg-pin" style="font-size:12px;color:#69f0ae;margin-top:8px;min-height:16px;text-align:center;"></div>
+      </div>
+
+      <button onclick="cerrarPanelMaestra()"
+        style="width:100%;background:transparent;color:rgba(255,255,255,0.4);border:1.5px solid rgba(255,255,255,0.15);padding:12px;border-radius:14px;font-family:'Nunito',sans-serif;font-size:14px;font-weight:700;cursor:pointer;">
+        ← Volver a la app
+      </button>
+    </div>
+  </div>
+</div>
+
+<div id="view-inicio" class="view active">
+  <div class="saludo">
+    <h1 id="saludo-txt">¡Hola! 👋</h1>
+    <p>Aquí puedes calcular cuánto te cuesta hacer cada receta y a qué precio venderla.</p>
+  </div>
+
+  <div class="stats-row">
+    <div class="stat">
+      <div class="stat-num" id="st-total">0</div>
+      <div class="stat-txt">Recetas</div>
+    </div>
+    <div class="stat">
+      <div class="stat-num" id="st-costo">$0</div>
+      <div class="stat-txt">Costo prom.</div>
+    </div>
+    <div class="stat">
+      <div class="stat-num" id="st-precio">$0</div>
+      <div class="stat-txt">Precio prom.</div>
+    </div>
+  </div>
+
+  <!-- BUSCADOR -->
+  <div style="display:flex;gap:10px;margin-bottom:16px;flex-wrap:wrap;">
+    <div style="flex:1;min-width:180px;position:relative;">
+      <span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:16px;pointer-events:none;">🔍</span>
+      <input id="buscador" type="text" placeholder="Buscar receta por nombre…"
+        oninput="filtrarRecetas()"
+        style="width:100%;padding:11px 14px 11px 38px;background:var(--blanco);border:1.5px solid var(--borde);border-radius:12px;font-family:'Nunito',sans-serif;font-size:14px;font-weight:600;color:var(--texto);">
+    </div>
+    <select id="filtro-cat" onchange="filtrarRecetas()"
+      style="padding:11px 14px;background:var(--blanco);border:1.5px solid var(--borde);border-radius:12px;font-family:'Nunito',sans-serif;font-size:14px;font-weight:600;color:var(--texto);-webkit-appearance:none;min-width:160px;">
+      <option value="">🍽️ Todas las categorías</option>
+      <option value="plato">🍽️ Platillos</option>
+      <option value="postre">🍰 Postres</option>
+      <option value="bebida">🥤 Bebidas</option>
+      <option value="panaderia">🥖 Panadería</option>
+    </select>
+    <select id="filtro-orden" onchange="filtrarRecetas()"
+      style="padding:11px 14px;background:var(--blanco);border:1.5px solid var(--borde);border-radius:12px;font-family:'Nunito',sans-serif;font-size:14px;font-weight:600;color:var(--texto);-webkit-appearance:none;min-width:160px;">
+      <option value="fecha">📅 Más recientes</option>
+      <option value="nombre">🔤 A - Z</option>
+      <option value="precio">💰 Mayor precio</option>
+      <option value="margen">📈 Mayor ganancia %</option>
+    </select>
+  </div>
+  <div class="seccion-titulo">📋 Mis recetas guardadas <span id="conteo-filtro" style="font-size:11px;color:var(--texto2);font-weight:600;"></span></div>
+  <div id="recetas-grid" class="recetas-grid">
+    <div class="vacio" id="vacio-estado">
+      <div class="vacio-emoji">👩‍🍳</div>
+      <div class="vacio-txt">¡Aún no tienes recetas!</div>
+      <div class="vacio-sub">Empieza agregando tu primera receta y calcula cuánto cobrar.</div>
+      <button class="btn-principal" onclick="irA('nueva')">➕ Crear mi primera receta</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════ NUEVA / EDITAR RECETA ═══════════════ -->
+<div id="view-nueva" class="view">
+<div class="form-wrap">
+
+  <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;">
+    <button class="btn-secundario" onclick="irA('inicio')" style="padding:10px 16px;">← Regresar</button>
+    <div>
+      <div style="font-family:'Lora',serif;font-size:22px;color:var(--cafe);" id="form-titulo">Nueva receta</div>
+      <div style="font-size:12px;color:var(--texto2);">Completa los pasos de arriba hacia abajo</div>
+    </div>
+  </div>
+
+  <!-- PASO 1: ¿Qué haces? -->
+  <div class="paso-bloque">
+    <div class="paso-header">
+      <div class="paso-num">1</div>
+      <div>
+        <div class="paso-titulo">¿Qué vas a preparar?</div>
+        <div class="paso-desc">Dinos el nombre y qué tipo de producto es</div>
+      </div>
+    </div>
+    <div class="campo-row">
+      <div class="campo">
+        <label>Nombre de la receta 🍽️</label>
+        <input type="text" id="f-nombre" placeholder="Ej: Pastel de chocolate, Agua de jamaica…">
+      </div>
+      <div class="campo">
+        <label>¿Qué tipo de producto es?</label>
+        <select id="f-categoria" onchange="actualizarCategoria()">
+          <option value="">— Elige una opción —</option>
+          <option value="plato">🍽️ Comida / Platillo</option>
+          <option value="postre">🍰 Postre o dulce</option>
+          <option value="bebida">🥤 Bebida o agua</option>
+          <option value="panaderia">🥖 Pan, pastel o repostería</option>
+        </select>
+      </div>
+    </div>
+    <div class="campo-row">
+      <div class="campo">
+        <label id="label-piezas">¿Cuántas piezas o porciones sale? 🔢</label>
+        <input type="number" id="f-porciones" value="1" min="1">
+        <div class="ayuda-txt" id="ayuda-piezas">Por ejemplo: si haces 12 conchas, pon 12. Si es un pastel entero que vendes completo, pon 1.</div>
+      </div>
+      <div class="campo">
+        <label>¿Cuánto tiempo tardas? ⏱️</label>
+        <input type="text" id="f-tiempo" placeholder="Ej: 1 hora, 30 minutos…">
+      </div>
+    </div>
+  </div>
+
+  <!-- PASO 2: Ingredientes -->
+  <div class="paso-bloque">
+    <div class="paso-header">
+      <div class="paso-num">2</div>
+      <div>
+        <div class="paso-titulo">¿Qué ingredientes usas?</div>
+        <div class="paso-desc">Anota cómo compras cada cosa y cuánto usas en la receta</div>
+      </div>
+    </div>
+
+    <div style="background:#fff8f0;border-radius:12px;padding:12px 14px;margin-bottom:14px;font-size:13px;color:var(--texto2);border-left:4px solid var(--terracota-claro);">
+      <strong style="color:var(--terracota)">¿Cómo funciona?</strong> Primero dices cómo lo compras y cuánto pagaste, luego cuánto usas. La app calcula el costo. La columna <strong>Merma %</strong> es opcional: si un ingrediente se pela, se cocina o se escurre y pierde peso, pon el % que se pierde (ej: pollo cocinado pierde ~30%). Si no pones nada, se asume 0%. ✨
+    </div>
+
+    <div class="ing-header-row">
+      <span>Ingrediente</span>
+      <span>Cuánto compras</span>
+      <span>Unidad</span>
+      <span>¿Cuánto pagaste?</span>
+      <span>Cuánto usas</span>
+      <span>Unidad</span>
+      <span style="text-align:center">Merma %</span>
+      <span style="text-align:center">Costo</span>
+      <span></span>
+    </div>
+    <div id="ing-lista"></div>
+    <details style="margin:6px 0 8px;font-size:12px;color:var(--texto2);">
+      <summary style="cursor:pointer;color:var(--cafe-claro);font-weight:700;padding:6px 0;">📊 Tabla de mermas comunes (toca para ver)</summary>
+      <div style="background:var(--crema2);border-radius:10px;padding:12px;margin-top:6px;display:grid;grid-template-columns:1fr 1fr;gap:4px 16px;">
+        <span>🍗 Pollo (cocido)</span><span><strong>30-35%</strong></span>
+        <span>🥩 Carne de res (cocida)</span><span><strong>25-30%</strong></span>
+        <span>🐟 Pescado fileteado</span><span><strong>40-45%</strong></span>
+        <span>🍓 Fresas (limpias)</span><span><strong>15-20%</strong></span>
+        <span>🧅 Cebolla (pelada)</span><span><strong>10-15%</strong></span>
+        <span>🍅 Jitomate (sin semilla)</span><span><strong>20-25%</strong></span>
+        <span>🥦 Brócoli (sin tallo)</span><span><strong>35-40%</strong></span>
+        <span>🍋 Limón (solo jugo)</span><span><strong>50-55%</strong></span>
+        <span>🥚 Huevo (sin cáscara)</span><span><strong>12%</strong></span>
+        <span>🧀 Queso (rallado/fundido)</span><span><strong>5-10%</strong></span>
+        <span>🧄 Ajo (pelado)</span><span><strong>15%</strong></span>
+        <span>🫐 Blueberries (limpios)</span><span><strong>5%</strong></span>
+      </div>
+    </details>
+    <button class="btn-agregar-ing" onclick="agregarIng()">+ Agregar ingrediente</button>
+    <div class="total-ing-row">Total ingredientes: <span id="total-ings">$0.00</span></div>
+  </div>
+
+  <!-- PASO 3: Otros gastos -->
+  <div class="paso-bloque">
+    <div class="paso-header">
+      <div class="paso-num">3</div>
+      <div>
+        <div class="paso-titulo">¿Tienes otros gastos?</div>
+        <div class="paso-desc">Estos son opcionales — agrégalos si aplican a tu situación</div>
+      </div>
+    </div>
+
+    <!-- Gastos directos (siempre visibles) -->
+    <div class="campo-row" style="margin-bottom:10px;">
+      <div class="campo">
+        <label>Empaque o bolsas 🛍️</label>
+        <div class="campo-dinero"><span class="signo" id="signo1">$</span>
+          <input type="number" id="f-empaque" value="0" min="0" step="0.01" oninput="recalcular()">
+        </div>
+        <div class="ayuda-txt">Lo que gastas en cajas, bolsas, charolas, papel, etc.</div>
+      </div>
+      <div class="campo">
+        <label>Gas o luz que usaste 🔥</label>
+        <div class="campo-dinero"><span class="signo">$</span>
+          <input type="number" id="f-energia" value="0" min="0" step="0.01" oninput="recalcular()">
+        </div>
+        <div class="ayuda-txt">El costo aproximado de luz o gas para hacer esta receta.</div>
+      </div>
+    </div>
+    <div class="campo">
+      <label>Tu tiempo de trabajo 👩‍🍳</label>
+      <div class="campo-dinero"><span class="signo">$</span>
+        <input type="number" id="f-manoobra" value="0" min="0" step="0.01" oninput="recalcular()">
+      </div>
+      <div class="ayuda-txt">¿Cuánto vale tu hora de trabajo? Si tardas 2 horas y tu hora vale $50, pon $100. Muchas amas de casa olvidan cobrar su tiempo — ¡no lo olvides tú!</div>
+    </div>
+
+    <!-- Gastos fijos (acordeón) -->
+    <button class="acordeon-btn" id="acord-btn" onclick="toggleAcordeon()">
+      <span>🏠 Gastos fijos del negocio <span style="font-weight:400;font-size:12px;">(renta, transporte, etc.) — Opcional</span></span>
+      <span class="flecha">▼</span>
+    </button>
+    <div class="acordeon-cuerpo" id="acord-body">
+      <div class="campo-row">
+        <div class="campo">
+          <label>Renta o espacio 🏠</label>
+          <div class="campo-dinero"><span class="signo">$</span>
+            <input type="number" id="f-renta" value="0" min="0" step="0.01" oninput="recalcular()">
+          </div>
+          <div class="ayuda-txt">La parte que le toca a esta receta de tu renta mensual.</div>
+        </div>
+        <div class="campo">
+          <label>Transporte o fletes 🚗</label>
+          <div class="campo-dinero"><span class="signo">$</span>
+            <input type="number" id="f-transporte" value="0" min="0" step="0.01" oninput="recalcular()">
+          </div>
+          <div class="ayuda-txt">Si vas al mercado, repartes a domicilio, etc.</div>
+        </div>
+      </div>
+      <div class="campo-row">
+        <div class="campo">
+          <label>Permisos o cuotas 📋</label>
+          <div class="campo-dinero"><span class="signo">$</span>
+            <input type="number" id="f-permisos" value="0" min="0" step="0.01" oninput="recalcular()">
+          </div>
+        </div>
+        <div class="campo">
+          <label>Publicidad o redes sociales 📱</label>
+          <div class="campo-dinero"><span class="signo">$</span>
+            <input type="number" id="f-publicidad" value="0" min="0" step="0.01" oninput="recalcular()">
+          </div>
+        </div>
+      </div>
+      <div class="campo">
+        <label>Otros gastos</label>
+        <div class="campo-dinero"><span class="signo">$</span>
+          <input type="number" id="f-otros" value="0" min="0" step="0.01" oninput="recalcular()">
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FOTO DEL PRODUCTO -->
+  <div class="paso-bloque" style="position:relative;">
+    <div id="foto-bloque" onclick="mostrarBloquePro('📸 Foto del producto')" style="display:flex;position:absolute;inset:0;z-index:10;background:rgba(253,246,238,0.92);border-radius:16px;align-items:center;justify-content:center;backdrop-filter:blur(2px);cursor:pointer;">
+      <div style="text-align:center;padding:16px;">
+        <div style="font-size:32px;margin-bottom:4px;">🔒</div>
+        <div style="font-size:14px;font-weight:900;color:#7c4f2f;">Función Pro</div>
+        <div style="display:inline-block;background:#d4a847;color:#3d1f0a;padding:4px 12px;border-radius:20px;font-size:11px;font-weight:900;margin-top:6px;">🚀 Ver Plan Pro</div>
+      </div>
+    </div>
+    <div class="paso-header">
+      <div class="paso-num" style="background:linear-gradient(135deg,#e91e8c,#c2185b);">📸</div>
+      <div>
+        <div class="paso-titulo">Foto del producto <span style="font-size:11px;color:var(--texto2);font-weight:600;">(opcional)</span></div>
+        <div class="paso-desc">Para identificar tu receta fácilmente</div>
+      </div>
+    </div>
+    <div id="foto-preview-wrap" style="display:none;margin-bottom:10px;text-align:center;">
+      <img id="foto-preview" src="" alt="Foto"
+        style="max-width:100%;max-height:200px;border-radius:14px;object-fit:cover;border:2px solid var(--borde);">
+      <button onclick="quitarFoto()" style="display:block;width:100%;margin-top:8px;background:none;border:1.5px solid #e8b8b8;color:var(--rojo);border-radius:10px;padding:8px;font-family:'Nunito',sans-serif;font-size:13px;font-weight:700;cursor:pointer;">
+        🗑️ Quitar foto
+      </button>
+    </div>
+    <div id="foto-btn-wrap">
+      <label for="f-foto" style="display:flex;align-items:center;justify-content:center;gap:10px;width:100%;padding:14px;background:var(--crema);border:2px dashed var(--borde);border-radius:14px;cursor:pointer;font-weight:700;font-size:14px;color:var(--cafe);transition:all 0.2s;">
+        📸 Tomar foto o elegir de galería
+      </label>
+      <input id="f-foto" type="file" accept="image/*" capture="environment" style="display:none" onchange="cargarFoto(event)">
+    </div>
+  </div>
+
+  <!-- PASO PROCEDIMIENTO -->
+  <div class="paso-bloque">
+    <div class="paso-header">
+      <div class="paso-num" style="background:linear-gradient(135deg,#a8714a,#c95e3a);">📝</div>
+      <div>
+        <div class="paso-titulo">¿Cómo se hace? (Procedimiento) — Opcional</div>
+        <div class="paso-desc">Escribe los pasos para preparar tu receta</div>
+      </div>
+    </div>
+
+    <div style="background:#fdf3e8;border-radius:12px;padding:12px 14px;margin-bottom:14px;font-size:13px;color:#7c4f2f;border-left:4px solid #a8714a;">
+      💡 Este apartado es solo para tu referencia. Puedes escribir los pasos de preparación, tiempos de cocción, temperaturas o cualquier nota importante para recordar cómo se hace tu receta.
+    </div>
+
+    <div class="campo">
+      <label>Procedimiento / Pasos de preparación 📋</label>
+      <textarea id="f-procedimiento"
+        placeholder="Ej:&#10;1. Mezclar harina, azúcar y levadura en un tazón grande.&#10;2. Agregar mantequilla derretida y huevo. Mezclar bien.&#10;3. Incorporar la leche tibia poco a poco hasta obtener masa suave.&#10;4. Dejar reposar 30 minutos tapado.&#10;5. Formar las conchas y agregar la cubierta de azúcar.&#10;6. Hornear a 180°C por 20 minutos o hasta dorar."
+        style="width:100%;min-height:180px;border-radius:12px;border:1.5px solid #e0cbb0;padding:12px 14px;font-size:14px;font-family:inherit;color:#2d2d2d;background:#fffdf9;resize:vertical;line-height:1.6;box-sizing:border-box;outline:none;transition:border-color 0.2s;"
+        onfocus="this.style.borderColor='#a8714a'"
+        onblur="this.style.borderColor='#e0cbb0'"
+      ></textarea>
+      <div class="ayuda-txt">Puedes escribir tantos pasos como necesites. Esta información aparece en tu ficha técnica al imprimir.</div>
+    </div>
+  </div>
+
+  <!-- PASO 4: Ganancia -->
+  <div class="paso-bloque">
+    <div class="paso-header">
+      <div class="paso-num">4</div>
+      <div>
+        <div class="paso-titulo">¿Cuánto quieres ganar? 💰</div>
+        <div class="paso-desc">Elige una opción o escribe tu porcentaje</div>
+      </div>
+    </div>
+
+    <div style="background:#f0f8f2;border-radius:12px;padding:12px 14px;margin-bottom:14px;font-size:13px;color:#2d5a3d;border-left:4px solid var(--verde-claro);">
+      <strong>¿Qué es el porcentaje de ganancia?</strong> Es cuánto dinero extra quieres ganar por encima de lo que te costó hacer el producto. Si te costó $100 y quieres ganar 30%, tu precio sería $130 — los $30 son tu ganancia. 💚
+    </div>
+
+    <div class="ganancia-opciones" id="ganancia-opciones">
+      <div class="ganancia-opcion" onclick="elegirGanancia(30, this)">
+        <div class="go-pct">30%</div>
+        <div class="go-titulo">Básica</div>
+        <div class="go-desc">Para empezar o cuando ya tienes clientes fijos. Cubre gastos con poco margen.</div>
+      </div>
+      <div class="ganancia-opcion seleccionada" onclick="elegirGanancia(50, this)">
+        <div class="go-pct">50%</div>
+        <div class="go-titulo">✅ Recomendada</div>
+        <div class="go-desc">Lo más común en negocios caseros. Ganas bien sin que el precio asuste.</div>
+      </div>
+      <div class="ganancia-opcion" onclick="elegirGanancia(70, this)">
+        <div class="go-pct">70%</div>
+        <div class="go-titulo">Para crecer</div>
+        <div class="go-desc">Si tu producto es especial, tiene presentación bonita o hay poca competencia.</div>
+      </div>
+      <div class="ganancia-opcion" onclick="elegirGanancia(100, this)">
+        <div class="go-pct">100%</div>
+        <div class="go-titulo">Doble</div>
+        <div class="go-desc">Cobras el doble de lo que gastaste. Muy común en repostería de calidad.</div>
+      </div>
+      <div class="ganancia-opcion" onclick="elegirGanancia(150, this)">
+        <div class="go-pct">150%</div>
+        <div class="go-titulo">Premium</div>
+        <div class="go-desc">Para productos artesanales, personalizados o de alta demanda.</div>
+      </div>
+      <div class="ganancia-opcion" onclick="elegirGanancia(0, this); document.getElementById('g-custom').focus()">
+        <div class="go-pct" id="go-custom-num">?%</div>
+        <div class="go-titulo">La que yo quiera</div>
+        <div class="go-desc"><input id="g-custom" type="number" placeholder="Ej: 45" min="0" max="999" onclick="event.stopPropagation()" oninput="customGanancia(this.value)" style="width:70px;padding:4px 8px;border-radius:8px;border:1.5px solid var(--borde);font-family:'Nunito',sans-serif;font-size:13px;font-weight:700;margin-top:4px;"></div>
+      </div>
+    </div>
+    <input type="hidden" id="f-margen" value="50">
+    <div id="ganancia-mensaje" style="font-size:13px;margin-top:8px;color:var(--verde);font-weight:700;min-height:20px;"></div>
+  </div>
+
+
+  <!-- PASO 5: IVA -->
+  <div class="paso-bloque">
+    <div class="paso-header">
+      <div class="paso-num" style="background:linear-gradient(135deg,#1a73e8,#4a9eff)">5</div>
+      <div>
+        <div class="paso-titulo">¿Tu precio lleva IVA? 🧾</div>
+        <div class="paso-desc">Opcional — solo si tus clientes te piden factura o ticket con IVA</div>
+      </div>
+    </div>
+    <div style="background:#e8f0fe;border-radius:12px;padding:12px 14px;margin-bottom:14px;font-size:13px;color:#1a3a6b;border-left:4px solid #4a9eff;">
+      <strong>¿Cuándo aplica el IVA en México?</strong><br>
+      La mayoría de alimentos básicos (pan, tortillas, frutas, verduras) son <strong>tasa 0%</strong>.<br>
+      Alimentos procesados, bebidas saborizadas y servicios de restaurante llevan <strong>16%</strong>.<br>
+      Si vendes solo a vecinas y conocidas sin factura, puedes dejar en 0%.
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px;" id="iva-opciones">
+      <div class="ganancia-opcion seleccionada" onclick="elegirIva(0,this)" style="border-color:var(--verde);background:#e8f5e9;">
+        <div class="go-pct" style="color:var(--verde);">0%</div>
+        <div class="go-titulo">Sin IVA</div>
+        <div class="go-desc">Alimentos básicos o ventas sin factura. La mayoría de negocios caseros.</div>
+      </div>
+      <div class="ganancia-opcion" onclick="elegirIva(8,this)">
+        <div class="go-pct">8%</div>
+        <div class="go-titulo">Zona frontera</div>
+        <div class="go-desc">Solo si tu negocio está en zona fronteriza del norte de México.</div>
+      </div>
+      <div class="ganancia-opcion" onclick="elegirIva(16,this)">
+        <div class="go-pct">16%</div>
+        <div class="go-titulo">IVA general</div>
+        <div class="go-desc">Bebidas, alimentos procesados o si das facturas a tus clientes.</div>
+      </div>
+    </div>
+    <input type="hidden" id="f-iva" value="0">
+    <div style="display:flex;align-items:center;gap:10px;margin-top:6px;">
+      <input type="checkbox" id="f-iva-incluido" onchange="recalcular()" style="width:18px;height:18px;cursor:pointer;">
+      <label for="f-iva-incluido" style="font-size:13px;color:var(--texto2);font-weight:700;cursor:pointer;">
+        El IVA ya está incluido en mi precio (precio final al consumidor)
+      </label>
+    </div>
+    <div id="iva-mensaje" style="font-size:12px;margin-top:8px;color:#1a73e8;font-weight:700;min-height:16px;"></div>
+  </div>
+
+  <!-- RESULTADO EN TIEMPO REAL -->
+  <div class="resultado" id="resultado-bloque">
+    <div class="resultado-titulo">📊 Lo que te está dando la calculadora</div>
+    <div class="resultado-fila">
+      <span class="rf-label">Costo de ingredientes</span>
+      <span class="rf-val" id="r-ings">$0.00</span>
+    </div>
+    <div class="resultado-fila">
+      <span class="rf-label">Empaque + Gas/Luz + Tu trabajo</span>
+      <span class="rf-val" id="r-directos">$0.00</span>
+    </div>
+    <div class="resultado-fila">
+      <span class="rf-label">Gastos fijos del negocio</span>
+      <span class="rf-val" id="r-fijos">$0.00</span>
+    </div>
+    <div class="resultado-fila" style="border-top:2px solid rgba(255,255,255,0.4);margin-top:4px;padding-top:12px;">
+      <span class="rf-label" style="font-weight:800;">Costo total de la receta</span>
+      <span class="rf-val" id="r-total">$0.00</span>
+    </div>
+    <div class="resultado-fila">
+      <span class="rf-label" id="r-label-pieza">Costo por pieza / porción</span>
+      <span class="rf-val" id="r-pieza">$0.00</span>
+    </div>
+    <div class="resultado-fila">
+      <span class="rf-label">Tu ganancia (<span id="r-pct-label">50</span>%)</span>
+      <span class="rf-val" id="r-ganancia" style="color:#a8ffb8;">+$0.00</span>
+    </div>
+    <div class="resultado-fila" id="fila-iva" style="display:none;">
+      <span class="rf-label">IVA (<span id="r-iva-pct">0</span>%)</span>
+      <span class="rf-val" id="r-iva-monto" style="color:#aed6f1;">+$0.00</span>
+    </div>
+    <div class="resultado-fila">
+      <span class="rf-label">💡 Precio mínimo (sin perder)</span>
+      <span class="rf-val" id="r-precio-min" style="color:#f9c784;">$0.00</span>
+    </div>
+    <div class="resultado-precio">
+      <div class="rp-label" id="rp-label">Precio de venta por pieza</div>
+      <div class="rp-precio" id="r-precio">$0.00</div>
+      <div class="rp-sub" id="rp-sub">De cada venta, ganas $0.00</div>
+      <div id="rp-iva-nota" style="font-size:11px;opacity:0.75;margin-top:3px;display:none;"></div>
+    </div>
+    <div id="r-equilibrio-bloque" style="margin-top:10px;background:rgba(255,255,255,0.12);border-radius:12px;padding:12px;border:1.5px solid rgba(255,255,255,0.25);display:none;">
+      <div style="font-size:11px;opacity:0.8;text-transform:uppercase;letter-spacing:0.07em;font-weight:700;margin-bottom:4px;">⚖️ Punto de equilibrio</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <div style="font-size:13px;opacity:0.9;" id="r-eq-txt">Vende <strong id="r-eq-piezas">—</strong> piezas/mes para cubrir tus gastos fijos</div>
+        <div style="font-size:11px;opacity:0.7;" id="r-eq-sub"></div>
+      </div>
+    </div>
+    <div class="barra-wrap">
+      <div class="barra-label">¿A dónde va tu precio?</div>
+      <div class="barra">
+        <div class="barra-seg bs-ings"    id="b-ings"    style="width:0%"></div>
+        <div class="barra-seg bs-extras"  id="b-extras"  style="width:0%"></div>
+        <div class="barra-seg bs-ganancia"id="b-ganancia" style="width:0%"></div>
+      </div>
+      <div class="barra-leyenda">
+        <div class="bl-item"><div class="bl-dot" style="background:#f9c784"></div>Ingredientes</div>
+        <div class="bl-item"><div class="bl-dot" style="background:#f4a25a"></div>Gastos extra</div>
+        <div class="bl-item"><div class="bl-dot" style="background:#6faa80"></div>Tu ganancia</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="campo" style="margin-top:18px;">
+    <label>Notas o recordatorios 📝</label>
+    <textarea id="f-notas" rows="2" placeholder="Ej: Solo hacer los fines de semana, decorar con glaseado rosa…"></textarea>
+  </div>
+
+  <div class="form-acciones" style="margin-top:20px;">
+    <button class="btn-secundario" onclick="irA('inicio')">Cancelar</button>
+    <button class="btn-principal" onclick="guardar()">💾 Guardar receta</button>
+  </div>
+
+</div>
+</div>
+
+<!-- ═══════════════ ANÁLISIS ═══════════════ -->
+<div id="view-analisis" class="view">
+<div class="form-wrap">
+
+  <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;">
+    <div style="background:linear-gradient(135deg,var(--cafe),var(--cafe-claro));border-radius:14px;width:48px;height:48px;display:flex;align-items:center;justify-content:center;font-size:24px;flex-shrink:0;">📊</div>
+    <div>
+      <h2 style="font-size:20px;font-weight:900;color:var(--cafe);">Análisis de tu negocio</h2>
+      <p style="font-size:13px;color:var(--texto2);">Tus recetas más rentables y simulador de ganancias</p>
+    </div>
+  </div>
+
+  <!-- SIMULADOR DE PRODUCCIÓN -->
+  <div class="paso-bloque" style="margin-bottom:20px;position:relative;">
+    <!-- PRO OVERLAY -->
+    <div id="sim-bloque" onclick="mostrarBloquePro('💰 Simulador de ganancias')" style="display:flex;position:absolute;inset:0;z-index:10;background:rgba(253,246,238,0.92);border-radius:16px;align-items:center;justify-content:center;backdrop-filter:blur(2px);cursor:pointer;">
+      <div style="text-align:center;padding:20px;">
+        <div style="font-size:36px;margin-bottom:6px;">🔒</div>
+        <div style="font-size:15px;font-weight:900;color:#7c4f2f;">Función Pro</div>
+        <div style="font-size:12px;color:#a8714a;margin-top:3px;">Toca para desbloquear</div>
+        <div style="display:inline-block;background:#d4a847;color:#3d1f0a;padding:5px 14px;border-radius:20px;font-size:11px;font-weight:900;margin-top:8px;">🚀 Ver Plan Pro</div>
+      </div>
+    </div>
+    <div class="paso-header">
+      <div class="paso-num" style="background:linear-gradient(135deg,#1a73e8,#4a9eff);">💰</div>
+      <div>
+        <div class="paso-titulo">Simulador de ganancias semanales</div>
+        <div class="paso-desc">¿Cuánto ganarías si vendes cierta cantidad?</div>
+      </div>
+    </div>
+    <div id="sim-receta-wrap" style="margin-bottom:12px;">
+      <label style="font-size:13px;font-weight:700;color:var(--cafe);display:block;margin-bottom:6px;">Elige una receta:</label>
+      <select id="sim-receta" onchange="simActualizar()" style="width:100%;padding:11px 14px;background:var(--blanco);border:1.5px solid var(--borde);border-radius:12px;font-family:'Nunito',sans-serif;font-size:14px;font-weight:600;color:var(--texto);">
+        <option value="">-- Selecciona una receta --</option>
+      </select>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">
+      <div>
+        <label style="font-size:12px;font-weight:700;color:var(--cafe);display:block;margin-bottom:5px;">Piezas por día:</label>
+        <input id="sim-dia" type="number" min="0" value="0" oninput="simActualizar()"
+          style="width:100%;padding:11px 14px;background:var(--blanco);border:1.5px solid var(--borde);border-radius:12px;font-family:'Nunito',sans-serif;font-size:16px;font-weight:800;text-align:center;color:var(--cafe);">
+      </div>
+      <div>
+        <label style="font-size:12px;font-weight:700;color:var(--cafe);display:block;margin-bottom:5px;">Días a la semana:</label>
+        <input id="sim-dias" type="number" min="1" max="7" value="5" oninput="simActualizar()"
+          style="width:100%;padding:11px 14px;background:var(--blanco);border:1.5px solid var(--borde);border-radius:12px;font-family:'Nunito',sans-serif;font-size:16px;font-weight:800;text-align:center;color:var(--cafe);">
+      </div>
+    </div>
+    <div id="sim-resultado" style="display:none;background:linear-gradient(135deg,#e8f5e9,#f0fff4);border:2px solid #4a7c59;border-radius:16px;padding:18px;">
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;text-align:center;">
+        <div>
+          <div id="sim-piezas-sem" style="font-size:22px;font-weight:900;color:var(--cafe);">0</div>
+          <div style="font-size:11px;color:var(--texto2);font-weight:700;">piezas/semana</div>
+        </div>
+        <div style="border-left:1px solid #c8e6c9;border-right:1px solid #c8e6c9;">
+          <div id="sim-ingreso" style="font-size:22px;font-weight:900;color:#1a73e8;">$0</div>
+          <div style="font-size:11px;color:var(--texto2);font-weight:700;">ingresos/semana</div>
+        </div>
+        <div>
+          <div id="sim-ganancia" style="font-size:22px;font-weight:900;color:#4a7c59;">$0</div>
+          <div style="font-size:11px;color:var(--texto2);font-weight:700;">ganancia/semana</div>
+        </div>
+      </div>
+      <div style="margin-top:14px;padding-top:12px;border-top:1px solid #c8e6c9;display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <div style="background:white;border-radius:10px;padding:10px;text-align:center;">
+          <div id="sim-mes-ingreso" style="font-size:18px;font-weight:900;color:#1a73e8;">$0</div>
+          <div style="font-size:11px;color:var(--texto2);">ingresos/mes</div>
+        </div>
+        <div style="background:white;border-radius:10px;padding:10px;text-align:center;">
+          <div id="sim-mes-ganancia" style="font-size:18px;font-weight:900;color:#4a7c59;">$0</div>
+          <div style="font-size:11px;color:var(--texto2);">ganancia/mes</div>
+        </div>
+      </div>
+    </div>
+    <div id="sim-vacio" style="text-align:center;padding:16px;color:var(--texto2);font-size:13px;">
+      Selecciona una receta y escribe cuántas piezas vendes al día
+    </div>
+  </div>
+
+  <!-- RANKING DE RENTABILIDAD -->
+  <div class="seccion-titulo">🏆 Ranking de recetas más rentables</div>
+  <div style="position:relative;">
+    <div id="ranking-bloque" onclick="mostrarBloquePro('🏆 Ranking de rentabilidad')" style="display:flex;position:absolute;inset:0;z-index:10;background:rgba(253,246,238,0.92);border-radius:16px;align-items:center;justify-content:center;backdrop-filter:blur(2px);cursor:pointer;min-height:120px;">
+      <div style="text-align:center;padding:20px;">
+        <div style="font-size:36px;margin-bottom:6px;">🔒</div>
+        <div style="font-size:15px;font-weight:900;color:#7c4f2f;">Función Pro</div>
+        <div style="font-size:12px;color:#a8714a;margin-top:3px;">Toca para desbloquear</div>
+        <div style="display:inline-block;background:#d4a847;color:#3d1f0a;padding:5px 14px;border-radius:20px;font-size:11px;font-weight:900;margin-top:8px;">🚀 Ver Plan Pro</div>
+      </div>
+    </div>
+    <div id="ranking-lista">
+      <div class="vacio">
+        <div class="vacio-emoji">📊</div>
+        <div class="vacio-txt">Aún no tienes recetas</div>
+        <div class="vacio-sub">Crea recetas para ver cuáles te dejan más ganancia.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PRECIO PSICOLÓGICO -->
+  <div class="seccion-titulo">💲 Precio psicológico sugerido</div>
+  <div style="position:relative;">
+    <div id="psi-bloque" onclick="mostrarBloquePro('💲 Precio psicológico sugerido')" style="display:flex;position:absolute;inset:0;z-index:10;background:rgba(253,246,238,0.92);border-radius:16px;align-items:center;justify-content:center;backdrop-filter:blur(2px);cursor:pointer;min-height:120px;">
+      <div style="text-align:center;padding:20px;">
+        <div style="font-size:36px;margin-bottom:6px;">🔒</div>
+        <div style="font-size:15px;font-weight:900;color:#7c4f2f;">Función Pro</div>
+        <div style="font-size:12px;color:#a8714a;margin-top:3px;">Toca para desbloquear</div>
+        <div style="display:inline-block;background:#d4a847;color:#3d1f0a;padding:5px 14px;border-radius:20px;font-size:11px;font-weight:900;margin-top:8px;">🚀 Ver Plan Pro</div>
+      </div>
+    </div>
+  <div class="paso-bloque" style="margin-bottom:20px;">
+    <div class="paso-header">
+      <div class="paso-num" style="background:linear-gradient(135deg,#9c27b0,#ce93d8);">🧠</div>
+      <div>
+        <div class="paso-titulo">Encuentra el precio más atractivo</div>
+        <div class="paso-desc">Los precios terminados en 9 o 5 venden más. La app te sugiere el mejor.</div>
+      </div>
+    </div>
+    <div style="margin-bottom:12px;">
+      <label style="font-size:13px;font-weight:700;color:var(--cafe);display:block;margin-bottom:6px;">Elige una receta:</label>
+      <select id="psi-receta" onchange="psiActualizar()" style="width:100%;padding:11px 14px;background:var(--blanco);border:1.5px solid var(--borde);border-radius:12px;font-family:'Nunito',sans-serif;font-size:14px;font-weight:600;color:var(--texto);">
+        <option value="">-- Selecciona una receta --</option>
+      </select>
+    </div>
+    <div id="psi-resultado" style="display:none;">
+      <div style="background:#f3e5f5;border:2px solid #9c27b0;border-radius:16px;padding:16px;margin-bottom:12px;">
+        <div style="font-size:12px;font-weight:800;color:#6a1b9a;text-transform:uppercase;letter-spacing:.06em;margin-bottom:10px;">Tu precio calculado</div>
+        <div style="text-align:center;">
+          <div id="psi-precio-calc" style="font-size:32px;font-weight:900;color:#6a1b9a;"></div>
+          <div style="font-size:12px;color:#9c27b0;margin-top:2px;">precio de venta actual</div>
+        </div>
+      </div>
+      <div style="font-size:12px;font-weight:800;color:var(--cafe);text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px;">Precios psicológicos sugeridos:</div>
+      <div id="psi-opciones" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;"></div>
+      <div style="font-size:11px;color:var(--texto2);margin-top:10px;line-height:1.6;">
+        💡 Los precios terminados en <strong>.90</strong> o <strong>.50</strong> se perciben como más baratos aunque la diferencia sea mínima.
+      </div>
+    </div>
+    <div id="psi-vacio" style="text-align:center;padding:16px;color:var(--texto2);font-size:13px;">
+      Selecciona una receta para ver sugerencias de precio
+    </div>
+  </div>
+
+  <!-- LISTA DE COMPRAS -->
+  <div class="seccion-titulo">🛒 Lista de compras</div>
+  <div style="position:relative;">
+    <div id="compras-bloque" onclick="mostrarBloquePro('🛒 Lista de compras automática')" style="display:flex;position:absolute;inset:0;z-index:10;background:rgba(253,246,238,0.92);border-radius:16px;align-items:center;justify-content:center;backdrop-filter:blur(2px);cursor:pointer;min-height:120px;">
+      <div style="text-align:center;padding:20px;">
+        <div style="font-size:36px;margin-bottom:6px;">🔒</div>
+        <div style="font-size:15px;font-weight:900;color:#7c4f2f;">Función Pro</div>
+        <div style="font-size:12px;color:#a8714a;margin-top:3px;">Toca para desbloquear</div>
+        <div style="display:inline-block;background:#d4a847;color:#3d1f0a;padding:5px 14px;border-radius:20px;font-size:11px;font-weight:900;margin-top:8px;">🚀 Ver Plan Pro</div>
+      </div>
+    </div>
+  <div class="paso-bloque" style="margin-bottom:20px;">
+    <div class="paso-header">
+      <div class="paso-num" style="background:linear-gradient(135deg,#e65100,#ff8a65);">🛒</div>
+      <div>
+        <div class="paso-titulo">¿Qué necesito comprar?</div>
+        <div class="paso-desc">Selecciona recetas y cuántas piezas vas a hacer — la app genera tu lista.</div>
+      </div>
+    </div>
+    <div id="compras-recetas-lista" style="margin-bottom:14px;"></div>
+    <button class="btn-secundario" onclick="agregarRecetaCompra()" style="width:100%;margin-bottom:14px;">➕ Agregar receta a la lista</button>
+    <div id="compras-resultado" style="display:none;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <div style="font-size:13px;font-weight:800;color:var(--cafe);">Ingredientes que necesitas:</div>
+        <button onclick="copiarListaCompras()" style="background:var(--cafe);color:white;border:none;padding:7px 14px;border-radius:10px;font-family:'Nunito',sans-serif;font-size:12px;font-weight:800;cursor:pointer;">📋 Copiar lista</button>
+      </div>
+      <div id="compras-ingredientes"></div>
+      <div style="margin-top:12px;background:#fff8e1;border-radius:12px;padding:12px;border:1px solid #ffe082;">
+        <div style="font-size:12px;color:#e65100;font-weight:800;margin-bottom:4px;">💰 Costo total estimado</div>
+        <div id="compras-total" style="font-size:22px;font-weight:900;color:#e65100;"></div>
+      </div>
+    </div>
+    <div id="compras-vacio" style="text-align:center;padding:16px;color:var(--texto2);font-size:13px;">
+      Agrega recetas para generar tu lista de compras
+    </div>
+  </div>
+
+</div>
+</div>
+</div>
+</div>
+
+<!-- ═══════════════ CONFIG ═══════════════ -->
+<div id="view-config" class="view">
+  <div style="font-family:'Lora',serif;font-size:24px;color:var(--cafe);margin-bottom:6px;">⚙️ Ajustes</div>
+  <div style="font-size:13px;color:var(--texto2);margin-bottom:20px;">Personaliza la app para tu negocio</div>
+  <div class="config-grid">
+    <div class="paso-bloque">
+      <div class="paso-header">
+        <div class="paso-num" style="background:linear-gradient(135deg,var(--verde),var(--verde-claro))">💱</div>
+        <div><div class="paso-titulo">Tu moneda</div></div>
+      </div>
+      <div class="campo">
+        <label>Símbolo ($ / S/ / Q / etc.)</label>
+        <input type="text" id="cfg-moneda" value="$" maxlength="3">
+      </div>
+      <div class="campo">
+        <label>Nombre del negocio</label>
+        <input type="text" id="cfg-negocio" placeholder="Ej: Repostería La Dulce">
+      </div>
+    </div>
+    <div class="paso-bloque">
+      <div class="paso-header">
+        <div class="paso-num" style="background:linear-gradient(135deg,var(--terracota),var(--terracota-claro))">📊</div>
+        <div><div class="paso-titulo">Valores por defecto</div></div>
+      </div>
+      <div class="campo">
+        <label>Ganancia predeterminada (%)</label>
+        <input type="number" id="cfg-margen" value="50" min="0" max="999">
+        <div class="ayuda-txt">La que aparecerá seleccionada al crear una receta nueva</div>
+      </div>
+      <div class="campo">
+        <label>Gastos fijos mensuales totales 🏠</label>
+        <div class="campo-dinero"><span class="signo">$</span>
+          <input type="number" id="cfg-gastos-fijos" value="0" min="0" step="0.01">
+        </div>
+        <div class="ayuda-txt">Renta, luz, teléfono, etc. Se usa para calcular el punto de equilibrio de cada receta.</div>
+      </div>
+    </div>
+  </div>
+  <!-- INSTALAR APP -->
+  <div class="paso-bloque" style="margin-top:16px;background:linear-gradient(135deg,#fdf3e8,#fff8f0);border:1.5px solid #d4a847;">
+    <div class="paso-header">
+      <div class="paso-num" style="background:linear-gradient(135deg,#d4a847,#a8714a)">📲</div>
+      <div>
+        <div class="paso-titulo">Instalar como app en tu celular</div>
+        <div class="paso-desc">Agrega Mi Costeo a tu pantalla de inicio — sin Play Store</div>
+      </div>
+    </div>
+    <button class="btn-principal" style="background:linear-gradient(135deg,#5c3317,#a8714a);width:100%;font-size:16px;padding:14px;" onclick="mostrarComoInstalar()">
+      📲 Ver cómo instalarla paso a paso
+    </button>
+  </div>
+
+  <div class="paso-bloque" style="margin-top:16px;">
+    <div class="paso-header">
+      <div class="paso-num" style="background:linear-gradient(135deg,#555,#888)">🗂️</div>
+      <div><div class="paso-titulo">Mis datos</div></div>
+    </div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;">
+      <button class="btn-principal" style="background:linear-gradient(135deg,var(--verde),var(--verde-claro));box-shadow:none;" onclick="exportar()">📤 Guardar respaldo</button>
+      <button class="btn-secundario" onclick="importar()">📥 Cargar respaldo</button>
+      <button class="btn-secundario" style="color:#c0392b;border-color:#e8b8b8;" onclick="borrarTodo()">🗑️ Borrar todo</button>
+    </div>
+    <input type="file" id="inp-importar" accept=".json" style="display:none" onchange="procesarImport(event)">
+  </div>
+  <div style="text-align:right;margin-top:16px;">
+    <button class="btn-principal" onclick="guardarConfig()">💾 Guardar ajustes</button>
+  </div>
+
+  <!-- Cerrar sesion -->
+  <div style="margin-top:24px;padding-top:20px;border-top:1.5px solid var(--borde);">
+    <div style="font-family:'Lora',serif;font-size:16px;color:var(--cafe);margin-bottom:6px;">🔐 Sesión activa</div>
+    <div style="font-size:13px;color:var(--texto2);margin-bottom:14px;">
+      Código: <strong id="ajustes-codigo-activo" style="color:var(--cafe);font-family:monospace;"></strong>
+      &nbsp;·&nbsp;
+      Versión: <strong id="ajustes-version-activa" style="color:var(--cafe);"></strong>
+    </div>
+    <button onclick="confirmarCerrarSesion()" style="width:100%;padding:13px;background:#fff0f0;border:1.5px solid #ffcccc;color:#c0392b;border-radius:12px;font-family:'Nunito',sans-serif;font-size:15px;font-weight:800;cursor:pointer;">
+      🚪 Cerrar sesión y cambiar código
+    </button>
+    <div style="font-size:11px;color:var(--texto2);text-align:center;margin-top:8px;opacity:0.7;">
+      Tus recetas quedan guardadas en este dispositivo
+    </div>
+  </div>
+</div>
+
+
+<!-- ═══════════════ INSUMOS ═══════════════ -->
+<div id="view-insumos" class="view">
+  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:20px;">
+    <div>
+      <div style="font-family:'Lora',serif;font-size:22px;color:var(--cafe);">🧺 Catálogo de insumos</div>
+      <div style="font-size:13px;color:var(--texto2);">Guarda tus ingredientes aquí y úsalos en cualquier receta sin escribirlos de nuevo</div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button class="btn-principal" onclick="abrirFormInsumo()">+ Agregar insumo</button>
+      <button onclick="abrirModalPrecios()" style="padding:11px 18px;background:var(--crema2);border:1.5px solid var(--borde);color:var(--cafe);border-radius:12px;font-family:Nunito,sans-serif;font-size:14px;font-weight:800;cursor:pointer;">📈 Actualizar precios</button>
+    </div>
+  </div>
+
+  <!-- Buscador insumos -->
+  <div style="position:relative;margin-bottom:16px;">
+    <span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:16px;pointer-events:none;">🔍</span>
+    <input id="buscador-insumo" type="text" placeholder="Buscar insumo…" oninput="renderInsumos()"
+      style="width:100%;padding:11px 14px 11px 38px;background:var(--blanco);border:1.5px solid var(--borde);border-radius:12px;font-family:'Nunito',sans-serif;font-size:14px;font-weight:600;color:var(--texto);">
+  </div>
+
+  <div id="insumos-lista"></div>
+
+  <!-- FORM INSUMO (modal inline) -->
+  <div id="form-insumo-wrap" style="display:none;position:fixed;inset:0;background:rgba(60,30,10,0.5);z-index:200;align-items:center;justify-content:center;padding:20px;backdrop-filter:blur(3px);">
+    <div style="background:var(--blanco);border-radius:20px;padding:24px;max-width:480px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,0.25);animation:aparecer 0.25s ease;">
+      <div style="font-family:'Lora',serif;font-size:18px;color:var(--cafe);margin-bottom:16px;" id="form-insumo-titulo">Agregar insumo</div>
+      <div class="campo-row">
+        <div class="campo">
+          <label>Nombre del ingrediente 🥕</label>
+          <input type="text" id="ins-nombre" placeholder="Ej: Harina, Azúcar, Pollo…">
+        </div>
+        <div class="campo">
+          <label>Categoría</label>
+          <select id="ins-cat" style="width:100%;padding:11px 14px;background:var(--crema);border:1.5px solid var(--borde);border-radius:12px;font-family:'Nunito',sans-serif;font-size:14px;font-weight:600;-webkit-appearance:none;">
+            <option value="basico">🌾 Básico (harina, azúcar…)</option>
+            <option value="lacteo">🥛 Lácteo</option>
+            <option value="proteina">🥩 Proteína (carne, huevo…)</option>
+            <option value="verdura">🥦 Verdura / Fruta</option>
+            <option value="condimento">🧂 Condimento / Especia</option>
+            <option value="empaque">📦 Empaque</option>
+            <option value="otro">📋 Otro</option>
+          </select>
+        </div>
+      </div>
+      <div class="campo-row">
+        <div class="campo">
+          <label>Cantidad que compras</label>
+          <input type="number" id="ins-compraQ" value="1" min="0" step="0.01">
+        </div>
+        <div class="campo">
+          <label>Unidad de compra</label>
+          <select id="ins-compraU" style="width:100%;padding:11px 14px;background:var(--crema);border:1.5px solid var(--borde);border-radius:12px;font-family:'Nunito',sans-serif;font-size:14px;font-weight:600;-webkit-appearance:none;">
+            <optgroup label="── Peso ──"><option value="kg">kg</option><option value="g">g</option><option value="lb">lb</option><option value="oz">oz</option></optgroup>
+            <optgroup label="── Volumen ──"><option value="L">litro</option><option value="ml">ml</option></optgroup>
+            <optgroup label="── Contable ──"><option value="pieza">pieza</option><option value="paquete">paquete</option><option value="caja">caja</option><option value="lata">lata</option><option value="sobre">sobre</option></optgroup>
+          </select>
+        </div>
+      </div>
+      <div class="campo">
+        <label>¿Cuánto pagaste? 💰</label>
+        <div class="campo-dinero"><span class="signo">$</span>
+          <input type="number" id="ins-costo" value="0" min="0" step="0.01">
+        </div>
+      </div>
+      <div class="campo">
+        <label>Merma típica % (opcional)</label>
+        <input type="number" id="ins-merma" value="0" min="0" max="99" step="1" placeholder="0">
+        <div class="ayuda-txt">Si este ingrediente pierde peso al prepararse (pelar, cocinar). Ej: pollo = 30</div>
+      </div>
+      <div class="campo">
+        <label>¿El precio que pagaste ya incluye IVA? 🧾</label>
+        <div style="display:flex;gap:10px;margin-top:4px;">
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:14px;font-weight:600;">
+            <input type="radio" name="ins-iva-grupo" id="ins-iva-0" value="0" checked> Sin IVA (0%)
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:14px;font-weight:600;">
+            <input type="radio" name="ins-iva-grupo" id="ins-iva-16" value="16"> Incluye IVA (16%)
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:14px;font-weight:600;">
+            <input type="radio" name="ins-iva-grupo" id="ins-iva-8" value="8"> IVA 8% (frontera)
+          </label>
+        </div>
+        <div class="ayuda-txt">Si pagaste IVA al comprar el insumo, el costo real sin IVA se calcula automáticamente. Afecta tu costo de receta.</div>
+      </div>
+      <div class="campo">
+        <label>Proveedor (opcional) 🏪</label>
+        <input type="text" id="ins-proveedor" placeholder="Ej: Mercado, Costco, La tienda…">
+      </div>
+      <div style="display:flex;gap:10px;margin-top:16px;justify-content:flex-end;">
+        <button class="btn-secundario" onclick="cerrarFormInsumo()">Cancelar</button>
+        <button class="btn-principal" onclick="guardarInsumo()">💾 Guardar insumo</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+
+</main>
+
+<!-- MODAL DETALLE -->
+<div class="modal-overlay" id="modal-overlay" onclick="cerrarModal(event)">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-nombre" id="modal-nombre">—</div>
+      <button class="modal-cerrar" onclick="cerrarModalBtn()">✕</button>
+    </div>
+    <div id="modal-cuerpo"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ═══════════════════════════════════════════════════
+// DATOS Y CONFIG
+// ═══════════════════════════════════════════════════
+let recetas  = lsGet('mc_recetas') || JSON.parse(localStorage.getItem('mc_recetas') || '[]');
+let cfg      = lsGet('mc_config')  || JSON.parse(localStorage.getItem('mc_config')  || '{"moneda":"$","negocio":"","margen":50}');
+let ingredientes = [];
+let editandoId   = null;
+
+const CATS = {
+  plato:     { emoji:'🍽️', nombre:'Platillo',    unidad:'porción',  labelQ:'¿Cuántas porciones salen?',   ayuda:'Si haces comida para 4 personas, pon 4.' },
+  postre:    { emoji:'🍰', nombre:'Postre',       unidad:'pieza',    labelQ:'¿Cuántas piezas salen?',      ayuda:'Ej: si haces 20 galletas, pon 20.' },
+  bebida:    { emoji:'🥤', nombre:'Bebida',       unidad:'vaso',     labelQ:'¿Cuántos vasos o litros salen?', ayuda:'Ej: si llenan 10 vasos de agua, pon 10.' },
+  panaderia: { emoji:'🥖', nombre:'Panadería',    unidad:'pieza',    labelQ:'¿Cuántas piezas de pan salen?', ayuda:'Ej: si horneas 24 conchas, pon 24.' },
+};
+
+// ═══════════════════════════════════════════════════
+// CONVERSIÓN DE UNIDADES
+// ═══════════════════════════════════════════════════
+const A_G  = { g:1, gramo:1, gramos:1, kg:1000, kilogramo:1000, kilo:1000, oz:28.35, onza:28.35, lb:453.59, libra:453.59 };
+const A_ML = { ml:1, mililitro:1, L:1000, litro:1000, litros:1000, taza:240, cup:240, cda:15, cucharada:15, tbsp:15, cdta:5, cucharadita:5, tsp:5 };
+const DENSIDADES = {
+  harina:0.57,'harina de trigo':0.57,'harina integral':0.54,cacao:0.48,cocoa:0.48,
+  maicena:0.65,'fécula':0.65,azúcar:0.85,'azúcar blanca':0.85,'azúcar glass':0.56,
+  'azúcar morena':0.78,'azúcar mascabado':0.78,sal:1.22,levadura:0.75,
+  bicarbonato:1.10,'polvo para hornear':0.88,canela:0.56,pimienta:0.53,
+  'café molido':0.40,cafe:0.40,mantequilla:0.91,margarina:0.91,manteca:0.91,
+  aceite:0.92,crema:1.00,'crema ácida':1.00,leche:1.03,'leche entera':1.03,
+  yogur:1.05,yogurt:1.05,miel:1.40,'miel de abeja':1.40,agua:1.00,
+  avena:0.40,nuez:0.50,almendra:0.61,'queso rallado':0.37,default:0.80
+};
+
+function catUnidad(u){ if(A_G[u]!==undefined) return 'p'; if(A_ML[u]!==undefined) return 'v'; return 'c'; }
+function densidad(n){ const k=n?.toLowerCase().trim(); if(DENSIDADES[k]) return DENSIDADES[k]; for(const [key,v] of Object.entries(DENSIDADES)) if(k?.includes(key)||key.includes(k||'@@')) return v; return DENSIDADES.default; }
+function aGramos(q,u,d){ if(A_G[u]) return q*A_G[u]; if(A_ML[u]) return q*A_ML[u]*d; return q; }
+
+function costoIng(ing){
+  const d=densidad(ing.nombre), cC=catUnidad(ing.compraU), cU=catUnidad(ing.usaU);
+  // Factor de merma: si hay 20% de merma, necesitas comprar más para obtener la misma cantidad útil
+  // costoReal = costoBase / (1 - merma/100)
+  const mermaFactor = (ing.merma > 0 && ing.merma < 100) ? 1/(1 - ing.merma/100) : 1;
+  let costoBase = 0;
+  if(cC==='c'&&cU==='c'){ costoBase = ing.compraQ===0?0:(ing.usaQ/ing.compraQ)*ing.costo; }
+  else if(cC===cU){
+    let b1=cC==='p'?aGramos(ing.compraQ,ing.compraU,d):ing.compraQ*(A_ML[ing.compraU]||1);
+    let b2=cU==='p'?aGramos(ing.usaQ,ing.usaU,d):ing.usaQ*(A_ML[ing.usaU]||1);
+    costoBase = b1===0?0:(b2/b1)*ing.costo;
+  } else {
+    const g1=aGramos(ing.compraQ,ing.compraU,d), g2=aGramos(ing.usaQ,ing.usaU,d);
+    costoBase = g1===0?0:(g2/g1)*ing.costo;
+  }
+  // Si el insumo tiene IVA en compra, dividir para obtener costo sin IVA
+  const ivaFactor = (ing.ivaCompra > 0) ? 1 / (1 + ing.ivaCompra / 100) : 1;
+  return costoBase * mermaFactor * ivaFactor;
+}
+
+// ═══════════════════════════════════════════════════
+// UNIDADES SELECT
+// ═══════════════════════════════════════════════════
+const UNIDADES = [
+  {g:'Peso', opts:['g','kg','oz','lb']},
+  {g:'Volumen', opts:['ml','L','litro','taza','cda','cdta']},
+  {g:'Contable', opts:['unidad','pieza','paquete','sobre','lata','huevo','diente','hoja','rama','pizca']},
+];
+function buildSelect(sel, fn){
+  let h=`<select onchange="${fn}" style="width:100%;padding:7px 8px;background:var(--blanco);border:1.5px solid var(--borde);border-radius:8px;font-family:'Nunito',sans-serif;font-size:13px;font-weight:600;-webkit-appearance:none;">`;
+  UNIDADES.forEach(g=>{ h+=`<option disabled>── ${g.g} ──</option>`; g.opts.forEach(u=>h+=`<option value="${u}"${u===sel?' selected':''}>${u}</option>`); });
+  return h+'</select>';
+}
+
+// ═══════════════════════════════════════════════════
+// INGREDIENTES
+// ═══════════════════════════════════════════════════
+function agregarIng(data){
+  const id = String(Date.now()+Math.random());
+  const ing = data ? {...data} : { id, nombre:'', compraQ:1, compraU:'kg', costo:0, usaQ:1, usaU:'taza', merma:0 };
+  if(!ing.hasOwnProperty('merma')) ing.merma = 0; // compatibilidad recetas antiguas
+  if(!data) ingredientes.push(ing);
+
+  const c = costoIng(ing);
+  const lista = document.getElementById('ing-lista');
+  const row = document.createElement('div');
+  row.className = 'ing-row'; row.id='ir-'+ing.id;
+  row.innerHTML=`
+    <!-- Nombre del ingrediente — barra superior -->
+    <div class="ing-nombre-mobile" style="position:relative;">
+      <input type="text" placeholder="Ej: Harina, Azúcar, Huevo…" value="${esc(ing.nombre)}"
+        oninput="updIng('${ing.id}','nombre',this.value); buscarInsumo('${ing.id}', this.value)"
+        onfocus="buscarInsumo('${ing.id}', this.value)"
+        onblur="setTimeout(()=>ocultarSugerencias('${ing.id}'),200)"
+        autocomplete="off">
+      <div id="sug-${ing.id}" class="sug-lista" style="display:none;"></div>
+    </div>
+
+    <!-- Campos en grid 2 columnas con etiquetas -->
+    <div class="ing-fields-grid">
+      <div class="ing-field-cell">
+        <label>📦 Cuánto compré</label>
+        <input type="number" value="${ing.compraQ}" min="0" step="0.01"
+          placeholder="Ej: 1"
+          oninput="updIng('${ing.id}','compraQ',this.value)">
+      </div>
+      <div class="ing-field-cell">
+        <label>📏 Unidad de compra</label>
+        ${buildSelect(ing.compraU,`updIng('${ing.id}','compraU',this.value)`)}
+      </div>
+      <div class="ing-field-cell">
+        <label>💲 Cuánto pagué</label>
+        <div style="position:relative">
+          <span style="position:absolute;left:8px;top:50%;transform:translateY(-50%);font-size:13px;font-weight:800;color:var(--texto2);pointer-events:none">${cfg.moneda}</span>
+          <input type="number" value="${ing.costo}" min="0" step="0.01" style="padding-left:20px"
+            placeholder="Ej: 22"
+            oninput="updIng('${ing.id}','costo',this.value)">
+        </div>
+      </div>
+      <div class="ing-field-cell">
+        <label>🍽️ Cuánto uso en receta</label>
+        <input type="number" value="${ing.usaQ}" min="0" step="0.01"
+          placeholder="Ej: 500"
+          oninput="updIng('${ing.id}','usaQ',this.value)">
+      </div>
+      <div class="ing-field-cell">
+        <label>📐 Unidad que uso</label>
+        ${buildSelect(ing.usaU,`updIng('${ing.id}','usaU',this.value)`)}
+      </div>
+      <div class="ing-field-cell">
+        <label>🔻 Merma % (opcional)</label>
+        <input type="number" value="${ing.merma||0}" min="0" max="99" step="1"
+          placeholder="0"
+          style="text-align:center"
+          oninput="updIng('${ing.id}','merma',this.value)"
+          title="% que se pierde al preparar. Ej: pollo cocido pierde 30%">
+      </div>
+    </div>
+
+    <!-- Footer: costo calculado + botón quitar -->
+    <div class="ing-footer-mobile">
+      <div>
+        <span style="font-size:11px;color:var(--texto2);font-weight:700;">COSTO DE ESTE INGREDIENTE</span><br>
+        <div class="ing-costo" id="ic-${ing.id}" style="font-size:20px;">${cfg.moneda}${c.toFixed(2)}</div>
+      </div>
+      <button class="btn-quitar" style="margin:0;width:auto;padding:8px 14px;font-size:13px;"
+        onclick="quitarIng('${ing.id}')">✕ Quitar</button>
+    </div>
+  `;
+  lista.appendChild(row);
+  recalcular();
+}
+
+function updIng(id,campo,val){
+  const ing=ingredientes.find(i=>i.id===id); if(!ing) return;
+  if(['compraQ','costo','usaQ','merma'].includes(campo)) ing[campo]=parseFloat(val)||0; else ing[campo]=val;
+  const ic=document.getElementById('ic-'+id);
+  if(ic){
+    const c=costoIng(ing);
+    const mermaClass = ing.merma<=0?'cero':ing.merma<=20?'baja':'alta';
+    const mermaHint  = ing.merma>0 ? `<div class="merma-badge ${mermaClass}" title="Merma aplicada: +${(1/(1-ing.merma/100)-1)*100|0}% al costo">${ing.merma}% merma</div>` : '';
+    ic.innerHTML = cfg.moneda+c.toFixed(2)+(ing.merma>0?'<br><span style="font-size:9px;color:#f39c12;font-weight:700;">+merma '+ing.merma+'%</span>':'');
+  }
+  recalcular();
+}
+function quitarIng(id){
+  ingredientes=ingredientes.filter(i=>i.id!==id);
+  document.getElementById('ir-'+id)?.remove();
+  recalcular();
+}
+function ingCostoSafe(ing){ const c=costoIng(ing); return isNaN(c)?0:c; }
+function esc(s){ return String(s||'').replace(/"/g,'&quot;'); }
+
+// ═══════════════════════════════════════════════════
+// CATEGORÍA
+// ═══════════════════════════════════════════════════
+function actualizarCategoria(){
+  const cat=document.getElementById('f-categoria').value;
+  const info=CATS[cat]||{};
+  if(info.labelQ) document.getElementById('label-piezas').textContent=info.labelQ;
+  if(info.ayuda)  document.getElementById('ayuda-piezas').textContent=info.ayuda;
+  const lp=document.getElementById('r-label-pieza');
+  if(lp) lp.textContent=`Costo por ${info.unidad||'pieza/porción'}`;
+  recalcular();
+}
+
+// ═══════════════════════════════════════════════════
+// GANANCIA
+// ═══════════════════════════════════════════════════
+let margenActual=50;
+function elegirGanancia(pct, el){
+  document.querySelectorAll('.ganancia-opcion').forEach(e=>e.classList.remove('seleccionada'));
+  if(el) el.classList.add('seleccionada');
+  if(pct>0){ margenActual=pct; document.getElementById('f-margen').value=pct; }
+  const msgs={30:'Bien para empezar 👍',50:'¡Muy buena elección! ✅',70:'Para un producto especial ⭐',100:'Duplicas tu inversión 🎉',150:'¡Producto premium! 🏆'};
+  const msg=document.getElementById('ganancia-mensaje');
+  if(msg) msg.textContent=msgs[pct]||'';
+  recalcular();
+}
+function customGanancia(val){
+  const pct=parseFloat(val)||0;
+  margenActual=pct;
+  document.getElementById('f-margen').value=pct;
+  const num=document.getElementById('go-custom-num');
+  if(num) num.textContent=pct+'%';
+  recalcular();
+}
+
+
+// ═══════════════════════════════════════════════════
+// IVA
+// ═══════════════════════════════════════════════════
+let ivaActual = 0;
+function elegirIva(pct, el){
+  document.querySelectorAll('#iva-opciones .ganancia-opcion').forEach(e=>{
+    e.classList.remove('seleccionada');
+    e.style.borderColor='';e.style.background='';
+  });
+  if(el){
+    el.classList.add('seleccionada');
+    el.style.borderColor='#1a73e8'; el.style.background='#e8f0fe';
+  }
+  ivaActual = pct;
+  document.getElementById('f-iva').value = pct;
+  const msgs = {0:'Sin IVA — precio directo al consumidor ✅', 8:'IVA zona frontera 8% aplicado', 16:'IVA 16% aplicado — recuerda declararlo al SAT 📋'};
+  const msg = document.getElementById('iva-mensaje');
+  if(msg) msg.textContent = msgs[pct]||'';
+  recalcular();
+}
+// ═══════════════════════════════════════════════════
+// CÁLCULO PRINCIPAL
+// ═══════════════════════════════════════════════════
+function gv(id){ return parseFloat(document.getElementById(id)?.value)||0; }
+
+function recalcular(){
+  const totalIngs = ingredientes.reduce((s,i)=>s+ingCostoSafe(i),0);
+  document.getElementById('total-ings').textContent=fmt(totalIngs);
+
+  const empaque=gv('f-empaque'), energia=gv('f-energia'), mano=gv('f-manoobra');
+  const renta=gv('f-renta'), transp=gv('f-transporte'), permisos=gv('f-permisos'), pub=gv('f-publicidad'), otros=gv('f-otros');
+  const directos = empaque+energia+mano;
+  const fijos    = renta+transp+permisos+pub+otros;
+  const total    = totalIngs+directos+fijos;
+  const porciones= Math.max(1, gv('f-porciones'));
+  const margen   = gv('f-margen')||50;
+  const costoPieza = total/porciones;
+  const ganancia   = costoPieza*(margen/100);
+  const precioSinIva = costoPieza+ganancia;
+
+  // IVA
+  const ivaPct = gv('f-iva');
+  const ivaIncluido = document.getElementById('f-iva-incluido')?.checked||false;
+  let ivaMonto = 0, precio = precioSinIva;
+  if(ivaPct>0){
+    if(ivaIncluido){
+      // IVA ya dentro: precio = precioSinIva (no suma), desglosamos
+      ivaMonto = precioSinIva - (precioSinIva/(1+ivaPct/100));
+      precio   = precioSinIva;
+    } else {
+      // IVA por encima
+      ivaMonto = precioSinIva*(ivaPct/100);
+      precio   = precioSinIva+ivaMonto;
+    }
+  }
+
+  document.getElementById('r-ings').textContent=fmt(totalIngs);
+  document.getElementById('r-directos').textContent=fmt(directos);
+  document.getElementById('r-fijos').textContent=fmt(fijos);
+  document.getElementById('r-total').textContent=fmt(total);
+  document.getElementById('r-pieza').textContent=fmt(costoPieza);
+  document.getElementById('r-pct-label').textContent=margen;
+  document.getElementById('r-ganancia').textContent='+'+fmt(ganancia);
+  document.getElementById('r-precio').textContent=fmt(precio);
+
+  // Mostrar/ocultar fila IVA
+  const filaIva = document.getElementById('fila-iva');
+  if(filaIva){
+    filaIva.style.display = ivaPct>0?'flex':'none';
+    document.getElementById('r-iva-pct').textContent = ivaPct;
+    document.getElementById('r-iva-monto').textContent = '+'+fmt(ivaMonto);
+  }
+  const ivaNota = document.getElementById('rp-iva-nota');
+  if(ivaNota){
+    if(ivaPct>0 && ivaIncluido){
+      ivaNota.style.display='block';
+      ivaNota.textContent=`IVA incluido: ${fmt(ivaMonto)} (${ivaPct}%)`;
+    } else if(ivaPct>0){
+      ivaNota.style.display='block';
+      ivaNota.textContent=`Incluye IVA ${ivaPct}% de ${fmt(ivaMonto)}`;
+    } else {
+      ivaNota.style.display='none';
+    }
+  }
+
+  const cat=document.getElementById('f-categoria')?.value;
+  const info=CATS[cat]||{unidad:'porción'};
+  const lp=document.getElementById('r-label-pieza');
+  if(lp) lp.textContent=`Costo por ${info.unidad}`;
+  const rl=document.getElementById('rp-label');
+  if(rl) rl.textContent=`Precio de venta por ${info.unidad}${ivaPct>0?' (con IVA)':''}`;
+  const rs=document.getElementById('rp-sub');
+  if(rs) rs.textContent=`De cada venta, ganas ${fmt(ganancia)} 💚`;
+
+  // Precio mínimo (solo cubre costos, sin ganancia)
+  const precioMin = costoPieza;
+  const elPMin = document.getElementById('r-precio-min');
+  if(elPMin) elPMin.textContent = fmt(precioMin);
+
+  // Punto de equilibrio
+  const gastosFijosMes = parseFloat(localStorage.getItem('mc_gastos_fijos')||'0');
+  const eqBloque = document.getElementById('r-equilibrio-bloque');
+  if(eqBloque && gastosFijosMes>0 && ganancia>0){
+    eqBloque.style.display='block';
+    const piezasEq = Math.ceil(gastosFijosMes/ganancia);
+    document.getElementById('r-eq-piezas').textContent = piezasEq;
+    document.getElementById('r-eq-sub').textContent = `(${fmt(gastosFijosMes)} gastos fijos ÷ ${fmt(ganancia)} ganancia por pieza)`;
+  } else if(eqBloque){
+    eqBloque.style.display = gastosFijosMes>0 ? 'block' : 'none';
+    if(gastosFijosMes>0){
+      document.getElementById('r-eq-piezas').textContent = '—';
+      document.getElementById('r-eq-sub').textContent = 'Sube el precio o baja los costos para calcularlo';
+    }
+  }
+
+  // Barra
+  if(precio>0){
+    document.getElementById('b-ings').style.width=((totalIngs/precio)*100)+'%';
+    document.getElementById('b-extras').style.width=(((directos+fijos)/precio)*100)+'%';
+    document.getElementById('b-ganancia').style.width=((ganancia/precio)*100)+'%';
+  }
+}
+
+// ═══════════════════════════════════════════════════
+// GUARDAR / EDITAR
+// ═══════════════════════════════════════════════════
+function guardar(){
+  const nombre=document.getElementById('f-nombre').value.trim();
+  const cat=document.getElementById('f-categoria').value;
+  if(!nombre){ toast('⚠️ Escribe el nombre de la receta'); return; }
+  if(!cat){ toast('⚠️ Elige el tipo de producto'); return; }
+
+  const porciones=Math.max(1,gv('f-porciones'));
+  const totalIngs=ingredientes.reduce((s,i)=>s+ingCostoSafe(i),0);
+  const directos=gv('f-empaque')+gv('f-energia')+gv('f-manoobra');
+  const fijos=gv('f-renta')+gv('f-transporte')+gv('f-permisos')+gv('f-publicidad')+gv('f-otros');
+  const total=totalIngs+directos+fijos;
+  const margen=gv('f-margen')||50;
+  const ivaPct=gv('f-iva');
+  const ivaIncluido=document.getElementById('f-iva-incluido')?.checked||false;
+  const costoPieza=total/porciones;
+  const ganancia=costoPieza*(margen/100);
+  const precioSinIva=costoPieza+ganancia;
+  let ivaMonto=0, precio=precioSinIva;
+  if(ivaPct>0){
+    if(ivaIncluido){ ivaMonto=precioSinIva-(precioSinIva/(1+ivaPct/100)); precio=precioSinIva; }
+    else { ivaMonto=precioSinIva*(ivaPct/100); precio=precioSinIva+ivaMonto; }
+  }
+
+  const r={
+    id: editandoId||String(Date.now()),
+    nombre, cat, porciones,
+    tiempo: document.getElementById('f-tiempo').value,
+    ingredientes: JSON.parse(JSON.stringify(ingredientes)),
+    empaque:gv('f-empaque'), energia:gv('f-energia'), mano:gv('f-manoobra'),
+    renta:gv('f-renta'), transp:gv('f-transporte'), permisos:gv('f-permisos'),
+    pub:gv('f-publicidad'), otros:gv('f-otros'),
+    margen, ivaPct, ivaMonto, ivaIncluido, totalIngs, directos, fijos, total, costoPieza, ganancia, precio,
+    precioMin: costoPieza,
+    notas: document.getElementById('f-notas').value,
+    procedimiento: document.getElementById('f-procedimiento').value,
+    foto: fotoBase64 || null,
+    fecha: new Date().toLocaleDateString('es-MX')
+  };
+
+  if(editandoId){ const i=recetas.findIndex(x=>String(x.id)===String(editandoId)); if(i>=0) recetas[i]=r; }
+  else recetas.push(r);
+  lsSet('mc_recetas', recetas);
+  toast('✅ ¡Receta guardada!');
+  editandoId=null;
+  resetForm();
+  irA('inicio');
+}
+
+// ═══════════════════════════════════════════════════
+// RESET FORM
+// ═══════════════════════════════════════════════════
+function resetForm(){
+  document.getElementById('form-titulo').textContent='Nueva receta';
+  ['f-nombre','f-tiempo','f-notas','f-procedimiento'].forEach(id=>document.getElementById(id).value='');
+  resetFoto();
+  document.getElementById('f-categoria').value='';
+  document.getElementById('f-porciones').value=1;
+  ['f-empaque','f-energia','f-manoobra','f-renta','f-transporte','f-permisos','f-publicidad','f-otros'].forEach(id=>document.getElementById(id).value=0);
+  document.getElementById('f-margen').value=cfg.margen||50;
+  margenActual=cfg.margen||50;
+  document.getElementById('f-iva').value=0;
+  ivaActual=0;
+  if(document.getElementById('f-iva-incluido')) document.getElementById('f-iva-incluido').checked=false;
+  document.querySelectorAll('#iva-opciones .ganancia-opcion').forEach((e,i)=>{e.classList.remove('seleccionada');e.style.borderColor='';e.style.background='';if(i===0){e.classList.add('seleccionada');e.style.borderColor='#1a73e8';e.style.background='#e8f0fe';}});
+  document.querySelectorAll('.ganancia-opcion').forEach(e=>e.classList.remove('seleccionada'));
+  const defOpc=document.querySelectorAll('.ganancia-opcion');
+  const pctMap={30:0,50:1,70:2,100:3,150:4};
+  const idx=pctMap[cfg.margen||50];
+  if(idx!==undefined) defOpc[idx]?.classList.add('seleccionada');
+  ingredientes=[];
+  document.getElementById('ing-lista').innerHTML='';
+  recalcular();
+}
+
+// ═══════════════════════════════════════════════════
+// DASHBOARD
+// ═══════════════════════════════════════════════════
+function renderDashboard(){
+  document.getElementById('saludo-txt').textContent = cfg.negocio ? 'Bienvenida, '+cfg.negocio+' 👋' : '¡Hola! 👋';
+  if(recetas.length){
+    const avgC=recetas.reduce((s,r)=>s+r.costoPieza,0)/recetas.length;
+    const avgP=recetas.reduce((s,r)=>s+r.precio,0)/recetas.length;
+    document.getElementById('st-costo').textContent=fmt(avgC);
+    document.getElementById('st-precio').textContent=fmt(avgP);
+  }
+  document.getElementById('st-total').textContent=recetas.length;
+  filtrarRecetas();
+}
+
+// ═══════════════════════════════════════════════════
+// EDITAR / BORRAR
+// ═══════════════════════════════════════════════════
+function esAppCompleta(){
+  const modo=localStorage.getItem('mc_modo');
+  const activada=localStorage.getItem('mc_activada');
+  return (modo==='completo' || modo==='pro') && activada && validarCodigo(activada);
+}
+
+function esAppPro(){
+  const modo=localStorage.getItem('mc_modo');
+  const activada=localStorage.getItem('mc_activada');
+  return modo && modo.toLowerCase().trim()==='pro' && activada && validarCodigo(activada);
+}
+
+function mostrarBloquePro(nombre){
+  const modal = document.createElement('div');
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:9999;display:flex;align-items:flex-end;';
+  modal.innerHTML = `
+    <div style="background:linear-gradient(160deg,#1a0a00,#3d1f0a);border-radius:24px 24px 0 0;padding:28px 22px 36px;width:100%;box-shadow:0 -8px 40px rgba(0,0,0,0.4);">
+      <div style="text-align:center;margin-bottom:18px;">
+        <div style="font-size:44px;margin-bottom:6px;">🚀</div>
+        <div style="font-size:19px;font-weight:900;color:#d4a847;">${nombre}</div>
+        <div style="font-size:13px;color:rgba(255,255,255,0.65);margin-top:4px;">Esta función es exclusiva de la Versión Pro</div>
+      </div>
+      <div style="background:rgba(255,255,255,0.07);border-radius:14px;padding:14px 16px;margin-bottom:18px;">
+        <div style="font-size:12px;color:#d4a847;font-weight:800;text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px;">Versión Pro incluye:</div>
+        <div style="font-size:13px;color:rgba(255,255,255,0.8);line-height:1.9;">
+          🏆 Ranking de recetas más rentables<br>
+          💰 Simulador de ganancias semanales<br>
+          📸 Foto del producto en ficha técnica<br>
+          🛒 Lista de compras automática<br>
+          💲 Precio psicológico sugerido
+        </div>
+      </div>
+      <button onclick="this.closest('div[style*=fixed]').remove();window.open('https://wa.me/521TUNUMERO?text=Quiero%20actualizar%20a%20Mi%20Costeo%20Pro%20%F0%9F%9A%80','_blank')"
+        style="width:100%;background:linear-gradient(135deg,#d4a847,#f0c060);color:#3d1f0a;border:none;padding:15px;border-radius:14px;font-family:'Nunito',sans-serif;font-size:16px;font-weight:900;cursor:pointer;margin-bottom:10px;">
+        🚀 Actualizar a Pro — $299 MXN
+      </button>
+      <button onclick="this.closest('div[style*=fixed]').remove()"
+        style="width:100%;background:rgba(255,255,255,0.1);border:1px solid rgba(255,255,255,0.2);color:rgba(255,255,255,0.7);padding:12px;border-radius:14px;font-family:'Nunito',sans-serif;font-size:14px;font-weight:700;cursor:pointer;">
+        Ahora no
+      </button>
+    </div>`;
+  document.body.appendChild(modal);
+  modal.addEventListener('click', e => { if(e.target===modal) modal.remove(); });
+}
+
+function editarRecetaConControl(id){
+  id = String(id);
+  if(!esAppCompleta()){
+    // Mostrar popup de bloqueo en lugar de editar
+    const overlay=document.getElementById('modal-overlay');
+    document.getElementById('modal-nombre').textContent='🔒 Función bloqueada en demo';
+    document.getElementById('modal-cuerpo').innerHTML=`
+      <div style="text-align:center;padding:10px 0 20px;">
+        <div style="font-size:52px;margin-bottom:12px;">🔒</div>
+        <div style="font-size:15px;color:var(--texto2);line-height:1.7;margin-bottom:20px;">
+          La versión demo solo te permite <strong>ver</strong> tus recetas.<br>
+          Para <strong>editar</strong> necesitas la app completa.
+        </div>
+        <div style="background:#f0f8f2;border-radius:14px;padding:16px;margin-bottom:16px;border:2px solid #c8e6c9;">
+          <div style="font-size:13px;color:#2d5a3d;font-weight:700;margin-bottom:4px;">✅ Con la app completa puedes:</div>
+          <div style="font-size:13px;color:#2d5a3d;line-height:1.8;">
+            ✏️ Editar todas tus recetas<br>
+            📋 Guardar recetas ilimitadas<br>
+            🖨️ Imprimir fichas de costeo<br>
+            💾 Hacer respaldo de tus datos
+          </div>
+        </div>
+        <div style="font-size:13px;color:var(--texto2);margin-bottom:16px;">
+          Pide tu código de activación a quien te compartió esta app.
+        </div>
+        <button onclick="cerrarModalBtn()" style="width:100%;padding:13px;background:linear-gradient(135deg,var(--cafe),var(--cafe-claro));color:white;border:none;border-radius:12px;font-family:'Nunito',sans-serif;font-size:15px;font-weight:800;cursor:pointer;">
+          Entendido
+        </button>
+      </div>
+    `;
+    overlay.classList.add('abierto');
+    return;
+  }
+  editarReceta(id);
+}
+
+function editarReceta(id){
+  id = String(id);
+  const r=recetas.find(x=>String(x.id)===id); if(!r) return;
+  editandoId=id;
+  resetForm();
+  document.getElementById('form-titulo').textContent='Editando: '+r.nombre;
+  document.getElementById('f-nombre').value=r.nombre;
+  document.getElementById('f-categoria').value=r.cat;
+  actualizarCategoria();
+  document.getElementById('f-porciones').value=r.porciones;
+  document.getElementById('f-tiempo').value=r.tiempo||'';
+  // Restaurar IVA
+  const ivaPctEdit = r.ivaPct||0;
+  document.getElementById('f-iva').value = ivaPctEdit;
+  ivaActual = ivaPctEdit;
+  if(document.getElementById('f-iva-incluido')) document.getElementById('f-iva-incluido').checked = r.ivaIncluido||false;
+  document.querySelectorAll('#iva-opciones .ganancia-opcion').forEach((el,i)=>{
+    el.classList.remove('seleccionada');el.style.borderColor='';el.style.background='';
+  });
+  const ivaMap={0:0,8:1,16:2};
+  const ivaIdx=ivaMap[ivaPctEdit];
+  if(ivaIdx!==undefined){
+    const ivaBtns=document.querySelectorAll('#iva-opciones .ganancia-opcion');
+    if(ivaBtns[ivaIdx]){ivaBtns[ivaIdx].classList.add('seleccionada');ivaBtns[ivaIdx].style.borderColor='#1a73e8';ivaBtns[ivaIdx].style.background='#e8f0fe';}
+  }
+  document.getElementById('f-empaque').value=r.empaque;
+  document.getElementById('f-energia').value=r.energia;
+  document.getElementById('f-manoobra').value=r.mano;
+  document.getElementById('f-renta').value=r.renta;
+  document.getElementById('f-transporte').value=r.transp;
+  document.getElementById('f-permisos').value=r.permisos;
+  document.getElementById('f-publicidad').value=r.pub;
+  document.getElementById('f-otros').value=r.otros;
+  document.getElementById('f-margen').value=r.margen;
+  margenActual=r.margen;
+  document.getElementById('f-notas').value=r.notas||'';
+  document.getElementById('f-procedimiento').value=r.procedimiento||'';
+  cargarFotoEnForm(r.foto||null);
+  // Marcar ganancia
+  const pctMap={30:0,50:1,70:2,100:3,150:4};
+  document.querySelectorAll('.ganancia-opcion').forEach(e=>e.classList.remove('seleccionada'));
+  const idx=pctMap[r.margen];
+  if(idx!==undefined) document.querySelectorAll('.ganancia-opcion')[idx]?.classList.add('seleccionada');
+  ingredientes=[];
+  document.getElementById('ing-lista').innerHTML='';
+  (r.ingredientes||[]).forEach(i=>{ ingredientes.push({...i}); agregarIng({...i}); });
+  irA('nueva');
+}
+
+
+// ═══════════════════════════════════════════════════
+// DUPLICAR RECETA
+// ═══════════════════════════════════════════════════
+function duplicarReceta(id){
+  id = String(id);
+  // Duplicar SÍ funciona en demo — no crea recetas nuevas, solo copia una existente
+  // Solo bloqueamos si ya llegó al límite demo Y no es completa
+  if(!esAppCompleta() && recetas.length >= LIMITE_DEMO){
+    toast('🔒 Límite demo: activa la app para tener recetas ilimitadas');
+    return;
+  }
+  const original = recetas.find(r=>String(r.id)===id);
+  if(!original) return;
+  const copia = JSON.parse(JSON.stringify(original));
+  copia.id    = String(Date.now());
+  copia.nombre = 'Copia de ' + original.nombre;
+  copia.fecha  = new Date().toLocaleDateString('es-MX');
+  recetas.push(copia);
+  lsSet('mc_recetas', recetas);
+  renderDashboard();
+  toast('⧉ Receta duplicada: "' + copia.nombre + '"');
+  // Abrir edición de la copia para que la renombre
+  setTimeout(()=>{ editarReceta(copia.id); irA('nueva'); }, 600);
+}
+
+function borrarReceta(id){
+  id = String(id);
+  const r = recetas.find(x=>String(x.id)===id);
+  const nombre = r ? r.nombre : 'receta';
+  recetas = recetas.filter(x=>String(x.id)!==id);
+  lsSet('mc_recetas', recetas);
+  cerrarModalBtn();
+  toast('🗑️ "' + nombre + '" eliminada');
+  renderDashboard();
+}
+
+// ═══════════════════════════════════════════════════
+// MODAL DETALLE
+// ═══════════════════════════════════════════════════
+function verDetalle(id){
+  id = String(id);
+  const r=recetas.find(x=>String(x.id)===id); if(!r) return;
+  const info=CATS[r.cat]||{emoji:'📦',nombre:r.cat,unidad:'pieza'};
+  document.getElementById('modal-nombre').textContent=r.nombre;
+  document.getElementById('modal-cuerpo').innerHTML=`
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+      <span class="cat-badge cat-${r.cat}" style="font-size:12px;">${info.emoji} ${info.nombre}</span>
+      <span style="font-size:12px;color:var(--texto2);">${r.porciones} ${info.unidad}(s) · ${r.fecha}</span>
+      ${r.tiempo?`<span style="font-size:12px;color:var(--texto2);">⏱ ${r.tiempo}</span>`:''}
+    </div>
+    <div class="modal-precio">
+      <div class="mp-label">Precio de venta por ${info.unidad}</div>
+      <div class="mp-precio">${fmt(r.precio)}</div>
+      <div class="mp-sub">Ganas ${fmt(r.ganancia)} por cada ${info.unidad} (${r.margen}% de ganancia)</div>
+    </div>
+    <div class="modal-sec">🥚 Ingredientes</div>
+    ${(r.ingredientes||[]).map(i=>{
+      const mermaInfo = (i.merma>0) ? ` <span style="background:#fff8e1;color:#f57f17;font-size:10px;font-weight:800;padding:2px 6px;border-radius:6px;border:1px solid #ffe082;">merma ${i.merma}%</span>` : '';
+      return `<div class="modal-fila">
+        <span class="mf-label">${i.nombre} — usé ${i.usaQ} ${i.usaU} de ${i.compraQ} ${i.compraU} a ${fmt(i.costo)} ${mermaInfo}</span>
+        <span class="mf-val">${fmt(ingCostoSafe(i))}</span>
+      </div>`;
+    }).join('')}
+    <div class="modal-fila" style="font-weight:800;"><span class="mf-label">Total ingredientes</span><span class="mf-val" style="color:var(--cafe)">${fmt(r.totalIngs)}</span></div>
+    <div class="modal-sec">💸 Todos mis gastos</div>
+    <div class="modal-fila"><span class="mf-label">Empaque + Gas/Luz + Tu trabajo</span><span class="mf-val">${fmt(r.directos)}</span></div>
+    <div class="modal-fila"><span class="mf-label">Gastos fijos del negocio</span><span class="mf-val">${fmt(r.fijos)}</span></div>
+    <div class="modal-fila" style="font-weight:800;border-top:2px solid var(--borde);padding-top:10px;margin-top:4px;">
+      <span class="mf-label">Costo total de la receta</span><span class="mf-val" style="color:var(--cafe)">${fmt(r.total)}</span>
+    </div>
+    <div class="modal-fila"><span class="mf-label">Costo por ${info.unidad}</span><span class="mf-val">${fmt(r.costoPieza)}</span></div>
+    <div class="modal-fila"><span class="mf-label">💡 Precio mínimo (sin perder)</span><span class="mf-val" style="color:var(--azul)">${fmt(r.precioMin||r.costoPieza)}</span></div>
+    <div class="modal-fila"><span class="mf-label" style="color:var(--verde)">Tu ganancia (${r.margen}%)</span><span class="mf-val" style="color:var(--verde)">+${fmt(r.ganancia)}</span></div>
+    ${(r.ivaPct>0)?`<div class="modal-fila"><span class="mf-label">🧾 IVA ${r.ivaPct}%${r.ivaIncluido?' (incluido)':' (agregado)'}</span><span class="mf-val" style="color:#1a73e8">+${fmt(r.ivaMonto||0)}</span></div>`:''}
+    ${r.notas?`<div class="modal-sec">📝 Notas</div><div style="font-size:13px;color:var(--texto2);padding:6px 0;">${r.notas}</div>`:''}
+    <div class="modal-botones">
+      <button class="btn-principal" onclick="editarRecetaConControl(${r.id});cerrarModalBtn()">✏️ Editar</button>
+      <button class="btn-secundario" onclick="duplicarReceta(${r.id});cerrarModalBtn()">⧉ Duplicar</button>
+      <button class="btn-secundario" onclick="imprimirReceta(${r.id})">🖨️ Imprimir</button>
+      <button class="btn-secundario" style="color:#c0392b;border-color:#e8b8b8;" onclick="borrarReceta(${r.id});cerrarModalBtn()">🗑️ Borrar</button>
+    </div>
+  `;
+  document.getElementById('modal-overlay').classList.add('abierto');
+}
+function cerrarModal(e){ if(e.target.id==='modal-overlay') cerrarModalBtn(); }
+function cerrarModalBtn(){ document.getElementById('modal-overlay').classList.remove('abierto'); }
+
+// ═══════════════════════════════════════════════════
+// IMPRIMIR
+// ═══════════════════════════════════════════════════
+function imprimirReceta(id){
+  id = String(id);
+  const r=recetas.find(x=>String(x.id)===id); if(!r) return;
+  const info=CATS[r.cat]||{emoji:'📦',nombre:r.cat,unidad:'pieza'};
+
+  // Generar HTML de la ficha
+  const thBg='#5c3317', thColor='#fdf6ee', altBg='#fdf6ee', borde='#d0b896';
+
+  const fichaHTML=`
+  <div style="font-family:Arial,sans-serif;padding:24px;color:#222;max-width:680px;margin:0 auto;font-size:13px;">
+
+    ${r.foto ? `<div style="text-align:center;margin-bottom:16px;"><img src="${r.foto}" style="max-width:180px;max-height:140px;border-radius:12px;object-fit:cover;border:2px solid #e0cbb0;"></div>` : ''}
+
+    <!-- ENCABEZADO -->
+    <table style="width:100%;border-collapse:collapse;margin-bottom:16px;">
+      <tr>
+        <td style="background:#5c3317;padding:14px 18px;border-radius:8px 8px 0 0;">
+          <div style="font-size:20px;font-weight:900;color:#fdf6ee;letter-spacing:.02em;">${r.nombre}</div>
+          <div style="font-size:11px;color:#d4a847;margin-top:3px;">${info.emoji} ${info.nombre} &nbsp;·&nbsp; Rinde: ${r.porciones} ${info.unidad}(s) &nbsp;·&nbsp; Fecha: ${r.fecha}${r.tiempo?' &nbsp;·&nbsp; ⏱ Tiempo: '+r.tiempo:''}</div>
+        </td>
+        <td style="background:#3d6b4a;padding:14px 18px;border-radius:8px 8px 0 0;text-align:right;white-space:nowrap;vertical-align:middle;min-width:160px;">
+          <div style="font-size:11px;color:#c8e6d0;margin-bottom:2px;">PRECIO DE VENTA</div>
+          <div style="font-size:26px;font-weight:900;color:#ffffff;">${fmt(r.precio)}</div>
+          <div style="font-size:11px;color:#c8e6d0;">por ${info.unidad} · ganancia ${r.margen}%</div>
+        </td>
+      </tr>
+      <tr>
+        <td colspan="2" style="background:#a8714a;padding:7px 18px;">
+          <table style="width:100%;border-collapse:collapse;">
+            <tr>
+              <td style="color:#fdf6ee;font-size:12px;">💰 Precio mínimo: <strong>${fmt(r.precioMin||r.costoPieza)}</strong></td>
+              <td style="color:#fdf6ee;font-size:12px;text-align:center;">📦 Costo por ${info.unidad}: <strong>${fmt(r.costoPieza)}</strong></td>
+              <td style="color:#fdf6ee;font-size:12px;text-align:center;">✅ Tu ganancia: <strong>+${fmt(r.ganancia)}</strong></td>
+              ${r.ivaPct>0?`<td style="color:#fdf6ee;font-size:12px;text-align:right;">IVA ${r.ivaPct}%: <strong>+${fmt(r.ivaMonto||0)}</strong></td>`:'<td></td>'}
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+
+    <!-- TABLA INGREDIENTES -->
+    <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:#5c3317;margin:16px 0 6px;">🥚 Ingredientes utilizados</div>
+    <table style="width:100%;border-collapse:collapse;border:1.5px solid ${borde};">
+      <thead>
+        <tr style="background:${thBg};">
+          <th style="color:${thColor};padding:8px 10px;text-align:left;font-size:12px;border-right:1px solid #7c4f2f;">Ingrediente</th>
+          <th style="color:${thColor};padding:8px 10px;text-align:center;font-size:12px;border-right:1px solid #7c4f2f;">Presentación que compré</th>
+          <th style="color:${thColor};padding:8px 10px;text-align:center;font-size:12px;border-right:1px solid #7c4f2f;">Precio de compra</th>
+          <th style="color:${thColor};padding:8px 10px;text-align:center;font-size:12px;border-right:1px solid #7c4f2f;">Uso en receta</th>
+          <th style="color:${thColor};padding:8px 10px;text-align:center;font-size:12px;border-right:1px solid #7c4f2f;">Merma</th>
+          <th style="color:${thColor};padding:8px 10px;text-align:right;font-size:12px;">Costo</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${(r.ingredientes||[]).map((ing,idx)=>`
+          <tr style="background:${idx%2===0?'#ffffff':altBg};border-bottom:1px solid ${borde};">
+            <td style="padding:7px 10px;font-weight:600;color:#2d2d2d;border-right:1px solid ${borde};">${ing.nombre}</td>
+            <td style="padding:7px 10px;text-align:center;color:#555;border-right:1px solid ${borde};">${ing.compraQ} ${ing.compraU}</td>
+            <td style="padding:7px 10px;text-align:center;color:#555;border-right:1px solid ${borde};">${fmt(ing.costo)}</td>
+            <td style="padding:7px 10px;text-align:center;color:#555;border-right:1px solid ${borde};">${ing.usaQ} ${ing.usaU}</td>
+            <td style="padding:7px 10px;text-align:center;color:${ing.merma>0?'#c95e3a':'#999'};border-right:1px solid ${borde};">${ing.merma>0?ing.merma+'%':'—'}</td>
+            <td style="padding:7px 10px;text-align:right;font-weight:700;color:#3d6b4a;">${fmt(ingCostoSafe(ing))}</td>
+          </tr>`).join('')}
+        <tr style="background:#f5e8d0;border-top:2px solid ${thBg};">
+          <td colspan="5" style="padding:8px 10px;font-weight:900;color:#5c3317;font-size:13px;">TOTAL INGREDIENTES</td>
+          <td style="padding:8px 10px;text-align:right;font-weight:900;color:#5c3317;font-size:14px;">${fmt(r.totalIngs)}</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <!-- TABLA RESUMEN DE COSTOS -->
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px;">
+
+      <!-- Costos -->
+      <div>
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:#5c3317;margin-bottom:6px;">💰 Resumen de costos</div>
+        <table style="width:100%;border-collapse:collapse;border:1.5px solid ${borde};">
+          <thead>
+            <tr style="background:${thBg};">
+              <th style="color:${thColor};padding:7px 10px;text-align:left;font-size:11px;border-right:1px solid #7c4f2f;">Concepto</th>
+              <th style="color:${thColor};padding:7px 10px;text-align:right;font-size:11px;">Monto</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr style="background:#fff;border-bottom:1px solid ${borde};"><td style="padding:6px 10px;border-right:1px solid ${borde};">Ingredientes</td><td style="padding:6px 10px;text-align:right;font-weight:600;">${fmt(r.totalIngs)}</td></tr>
+            <tr style="background:${altBg};border-bottom:1px solid ${borde};"><td style="padding:6px 10px;border-right:1px solid ${borde};">Empaque</td><td style="padding:6px 10px;text-align:right;font-weight:600;">${fmt(r.empaque||0)}</td></tr>
+            <tr style="background:#fff;border-bottom:1px solid ${borde};"><td style="padding:6px 10px;border-right:1px solid ${borde};">Gas / Luz</td><td style="padding:6px 10px;text-align:right;font-weight:600;">${fmt(r.energia||0)}</td></tr>
+            <tr style="background:${altBg};border-bottom:1px solid ${borde};"><td style="padding:6px 10px;border-right:1px solid ${borde};">Tu tiempo de trabajo</td><td style="padding:6px 10px;text-align:right;font-weight:600;">${fmt(r.mano||0)}</td></tr>
+            <tr style="background:#fff;border-bottom:1px solid ${borde};"><td style="padding:6px 10px;border-right:1px solid ${borde};">Gastos fijos</td><td style="padding:6px 10px;text-align:right;font-weight:600;">${fmt(r.fijos||0)}</td></tr>
+            <tr style="background:#f5e8d0;border-top:2px solid ${thBg};">
+              <td style="padding:7px 10px;font-weight:900;color:#5c3317;border-right:1px solid ${borde};">COSTO TOTAL</td>
+              <td style="padding:7px 10px;text-align:right;font-weight:900;color:#5c3317;font-size:14px;">${fmt(r.total)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Precio de venta -->
+      <div>
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:#5c3317;margin-bottom:6px;">📊 Precio de venta</div>
+        <table style="width:100%;border-collapse:collapse;border:1.5px solid ${borde};">
+          <thead>
+            <tr style="background:${thBg};">
+              <th style="color:${thColor};padding:7px 10px;text-align:left;font-size:11px;border-right:1px solid #7c4f2f;">Concepto</th>
+              <th style="color:${thColor};padding:7px 10px;text-align:right;font-size:11px;">Por ${info.unidad}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr style="background:#fff;border-bottom:1px solid ${borde};"><td style="padding:6px 10px;border-right:1px solid ${borde};">Costo total lote</td><td style="padding:6px 10px;text-align:right;font-weight:600;">${fmt(r.total)}</td></tr>
+            <tr style="background:${altBg};border-bottom:1px solid ${borde};"><td style="padding:6px 10px;border-right:1px solid ${borde};">Rinde (${info.unidad}s)</td><td style="padding:6px 10px;text-align:right;font-weight:600;">${r.porciones}</td></tr>
+            <tr style="background:#fff;border-bottom:1px solid ${borde};"><td style="padding:6px 10px;border-right:1px solid ${borde};">Costo por ${info.unidad}</td><td style="padding:6px 10px;text-align:right;font-weight:600;">${fmt(r.costoPieza)}</td></tr>
+            <tr style="background:${altBg};border-bottom:1px solid ${borde};"><td style="padding:6px 10px;color:#c95e3a;border-right:1px solid ${borde};">🚫 Precio mínimo</td><td style="padding:6px 10px;text-align:right;font-weight:700;color:#c95e3a;">${fmt(r.precioMin||r.costoPieza)}</td></tr>
+            <tr style="background:#fff;border-bottom:1px solid ${borde};"><td style="padding:6px 10px;color:#3d6b4a;border-right:1px solid ${borde};">✅ Tu ganancia (${r.margen}%)</td><td style="padding:6px 10px;text-align:right;font-weight:700;color:#3d6b4a;">+${fmt(r.ganancia)}</td></tr>
+            ${r.ivaPct>0?`<tr style="background:${altBg};border-bottom:1px solid ${borde};"><td style="padding:6px 10px;border-right:1px solid ${borde};">IVA ${r.ivaPct}%</td><td style="padding:6px 10px;text-align:right;font-weight:600;">+${fmt(r.ivaMonto||0)}</td></tr>`:''}
+            <tr style="background:#3d6b4a;">
+              <td style="padding:8px 10px;font-weight:900;color:#ffffff;border-right:1px solid #2d5a3a;">PRECIO DE VENTA</td>
+              <td style="padding:8px 10px;text-align:right;font-weight:900;color:#ffffff;font-size:15px;">${fmt(r.precio)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- NOTAS -->
+    ${r.notas?`
+    <div style="margin-top:16px;">
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:#5c3317;margin-bottom:6px;">📝 Notas</div>
+      <div style="border:1.5px solid ${borde};border-radius:4px;padding:10px 14px;font-size:13px;color:#555;background:#fffdf9;">${r.notas}</div>
+    </div>`:''}
+
+    <!-- PROCEDIMIENTO -->
+    ${r.procedimiento?`
+    <div style="margin-top:16px;">
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:#5c3317;margin-bottom:6px;">📋 Procedimiento</div>
+      <div style="border:1.5px solid ${borde};border-left:4px solid #a8714a;border-radius:4px;padding:12px 16px;font-size:13px;color:#333;line-height:1.9;white-space:pre-wrap;background:#fffdf9;">${r.procedimiento}</div>
+    </div>`:''}
+
+    <!-- PIE -->
+    <div style="margin-top:20px;border-top:1.5px solid #e0cbb0;padding-top:8px;display:flex;justify-content:space-between;align-items:center;">
+      <span style="font-size:10px;color:#aaa;">Mi Costeo v1.0 · MRG-MICOSTEO-2026-MX</span>
+      <span style="font-size:10px;color:#aaa;">Impreso el ${new Date().toLocaleDateString('es-MX')}</span>
+    </div>
+  </div>`;
+
+  // Mostrar en modal dentro de la misma página y mandar a imprimir
+  let modal = document.getElementById('modal-ficha');
+  if(!modal){
+    modal = document.createElement('div');
+    modal.id = 'modal-ficha';
+    modal.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding:20px;overflow-y:auto;';
+    document.body.appendChild(modal);
+  }
+  modal.innerHTML=`
+    <div style="background:#fff;border-radius:16px;width:100%;max-width:600px;overflow:hidden;box-shadow:0 8px 40px rgba(0,0,0,0.3);">
+      <div style="background:#7c4f2f;padding:14px 20px;display:flex;justify-content:space-between;align-items:center;">
+        <span style="color:#fdf6ee;font-weight:700;font-size:16px;">🖨️ Ficha técnica</span>
+        <div style="display:flex;gap:10px;">
+          <button onclick="window.print()" style="background:#d4a847;color:#5c3317;border:none;border-radius:8px;padding:8px 18px;font-weight:700;font-size:14px;cursor:pointer;">Imprimir</button>
+          <button onclick="document.getElementById('modal-ficha').style.display='none'" style="background:rgba(255,255,255,0.2);color:#fdf6ee;border:none;border-radius:8px;padding:8px 14px;font-size:18px;cursor:pointer;line-height:1;">✕</button>
+        </div>
+      </div>
+      <div id="ficha-contenido">${fichaHTML}</div>
+    </div>`;
+  modal.style.display='flex';
+
+  // Estilos de impresión: solo mostrar la ficha
+  let styleEl = document.getElementById('print-style');
+  if(!styleEl){
+    styleEl = document.createElement('style');
+    styleEl.id = 'print-style';
+    document.head.appendChild(styleEl);
+  }
+  styleEl.textContent=`@media print{body>*:not(#modal-ficha){display:none!important;}#modal-ficha{position:static!important;background:none!important;padding:0!important;display:block!important;}#modal-ficha>div{box-shadow:none!important;border-radius:0!important;}#modal-ficha>div>div:first-child{display:none!important;}}`;
+}
+
+// ═══════════════════════════════════════════════════
+// CONFIG
+// ═══════════════════════════════════════════════════
+function cargarConfig(){
+  document.getElementById('cfg-moneda').value  = cfg.moneda||'$';
+  document.getElementById('cfg-negocio').value = cfg.negocio||'';
+  document.getElementById('cfg-margen').value  = cfg.margen||50;
+  document.getElementById('cfg-gastos-fijos').value = localStorage.getItem('mc_gastos_fijos')||0;
+}
+function confirmarCerrarSesion(){
+  if(confirm('¿Cerrar sesión?\n\nTus recetas quedan guardadas en este dispositivo.')){
+    localStorage.removeItem('mc_activada');
+    localStorage.removeItem('mc_modo');
+    location.reload();
+  }
+}
+
+function actualizarInfoSesion(){
+  const codigo  = localStorage.getItem('mc_activada') || '—';
+  const modo    = localStorage.getItem('mc_modo') || 'demo';
+  const labels  = { demo:'Demo', completo:'Completa 🍞', pro:'Pro 🚀' };
+  const elCod   = document.getElementById('ajustes-codigo-activo');
+  const elVer   = document.getElementById('ajustes-version-activa');
+  if(elCod) elCod.textContent = codigo;
+  if(elVer) elVer.textContent = labels[modo] || modo;
+}
+
+function guardarConfig(){
+  cfg={
+    moneda: document.getElementById('cfg-moneda').value||'$',
+    negocio: document.getElementById('cfg-negocio').value,
+    margen: parseFloat(document.getElementById('cfg-margen').value)||50
+  };
+  const gf = parseFloat(document.getElementById('cfg-gastos-fijos').value)||0;
+  lsSet('mc_config', cfg);
+  localStorage.setItem('mc_gastos_fijos', gf);
+  toast('✅ ¡Ajustes guardados!');
+}
+
+// ═══════════════════════════════════════════════════
+// DATOS
+// ═══════════════════════════════════════════════════
+function exportar(){
+  const blob=new Blob([JSON.stringify({recetas,cfg},null,2)],{type:'application/json'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download='mi-costeo-respaldo-'+new Date().toISOString().split('T')[0]+'.json';
+  a.click(); toast('📤 Respaldo guardado');
+}
+function importar(){ document.getElementById('inp-importar').click(); }
+function procesarImport(e){
+  const file=e.target.files[0]; if(!file) return;
+  const reader=new FileReader();
+  reader.onload=ev=>{
+    try{
+      const d=JSON.parse(ev.target.result);
+      if(d.recetas){ recetas=d.recetas; lsSet('mc_recetas', recetas); }
+      if(d.cfg){ cfg=d.cfg; localStorage.setItem('mc_config',JSON.stringify(cfg)); cargarConfig(); }
+      toast('📥 Datos importados'); renderDashboard();
+    } catch{ toast('❌ Archivo inválido'); }
+  };
+  reader.readAsText(file);
+}
+function borrarTodoConfirmado(){
+  localStorage.removeItem('mc_recetas'); localStorage.removeItem('mc_insumos');
+  recetas=[]; insumos=[];
+  toast('🗑️ Todo borrado');
+  renderDashboard();
+}
+function borrarTodo(){
+  borrarTodoConfirmado();
+}
+
+// ═══════════════════════════════════════════════════
+// UTIL
+// ═══════════════════════════════════════════════════
+function fmt(n){ return (cfg.moneda||'$')+(n||0).toFixed(2); }
+
+function toast(msg){
+  const t=document.getElementById('toast');
+  t.textContent=msg; t.classList.add('visible');
+  setTimeout(()=>t.classList.remove('visible'),2800);
+}
+
+function toggleAcordeon(){
+  const btn=document.getElementById('acord-btn');
+  const body=document.getElementById('acord-body');
+  btn.classList.toggle('abierto');
+  body.classList.toggle('abierto');
+}
+
+// ═══════════════════════════════════════════════════
+// NAVEGACIÓN
+// ═══════════════════════════════════════════════════
+function irA(v){
+  if(v==='nueva' && !editandoId && !esAppCompleta() && recetas.length>=LIMITE_DEMO){
+    localStorage.removeItem('mc_modo');
+    verificarActivacion();
+    return;
+  }
+  document.querySelectorAll('.view').forEach(e=>e.classList.remove('active'));
+  document.querySelectorAll('.nav-btn').forEach(e=>e.classList.remove('active'));
+  document.getElementById('view-'+v).classList.add('active');
+  const idx={inicio:0,nueva:1,insumos:2,analisis:3,config:4}[v];
+  if(idx!==undefined) document.querySelectorAll('.nav-btn')[idx].classList.add('active');
+  if(v==='inicio')  renderDashboard();
+  if(v==='nueva' && !editandoId) resetForm();
+  if(v==='nueva'){
+    const fb = document.getElementById('foto-bloque');
+    if(fb) fb.style.display = esAppPro() ? 'none' : 'flex';
+  }
+  if(v==='config')  { cargarConfig(); mostrarCodigoClase(); actualizarInfoSesion(); }
+  if(v==='insumos') renderInsumos();
+  if(v==='analisis') renderAnalisis();
+  window.scrollTo({top:0,behavior:'smooth'});
+}
+
+
+
+// ═══════════════════════════════════════════════════
+// ANÁLISIS — SIMULADOR Y RANKING
+// ═══════════════════════════════════════════════════
+
+function renderAnalisis(){
+  // Poblar selects
+  ['sim-receta','psi-receta'].forEach(id => {
+    const sel = document.getElementById(id);
+    if(!sel) return;
+    const prev = sel.value;
+    sel.innerHTML = '<option value="">-- Selecciona una receta --</option>';
+    recetas.forEach(r => {
+      const opt = document.createElement('option');
+      opt.value = r.id;
+      opt.textContent = r.nombre;
+      sel.appendChild(opt);
+    });
+    if(prev) sel.value = prev;
+  });
+
+  // Mostrar badge Pro en funciones bloqueadas
+  ['sim-bloque','ranking-bloque','foto-bloque','compras-bloque','psi-bloque'].forEach(id => {
+    const el = document.getElementById(id);
+    if(el) el.style.display = esAppPro() ? 'none' : 'flex';
+  });
+
+  renderRanking();
+  simActualizar();
+  psiActualizar();
+  renderComprasRecetas();
+}
+
+// ═══════════════════════════════════════════════════
+// PRECIO PSICOLÓGICO
+// ═══════════════════════════════════════════════════
+function psiActualizar(){
+  const id = document.getElementById('psi-receta').value;
+  const res = document.getElementById('psi-resultado');
+  const vacio = document.getElementById('psi-vacio');
+  if(!id){ res.style.display='none'; vacio.style.display='block'; return; }
+  const r = recetas.find(x => String(x.id) === String(id));
+  if(!r){ res.style.display='none'; vacio.style.display='block'; return; }
+
+  const precio = r.precio;
+  document.getElementById('psi-precio-calc').textContent = fmt(precio);
+
+  // Generar opciones psicológicas alrededor del precio
+  const sugerencias = [];
+  const base = Math.floor(precio);
+  const candidatos = [
+    base - 0.10, base + 0.90, base + 0.50,
+    (base+1) - 0.10, (base+1) + 0.90,
+    Math.ceil(precio/5)*5 - 0.10,
+    Math.ceil(precio/10)*10 - 0.10,
+    Math.ceil(precio/5)*5,
+    Math.ceil(precio/10)*10,
+  ];
+  const vistos = new Set();
+  candidatos.forEach(c => {
+    const key = c.toFixed(2);
+    if(!vistos.has(key) && c >= r.costoPieza && Math.abs(c - precio) <= precio * 0.15){
+      vistos.add(key);
+      const ganPct = ((c - r.costoPieza) / r.costoPieza * 100).toFixed(0);
+      const diff = c - precio;
+      sugerencias.push({precio: c, ganPct, diff});
+    }
+  });
+  sugerencias.sort((a,b) => Math.abs(a.diff) - Math.abs(b.diff));
+  const top4 = sugerencias.slice(0,4);
+
+  const colores = ['#4a7c59','#1a73e8','#9c27b0','#e65100'];
+  document.getElementById('psi-opciones').innerHTML = top4.map((s,i) => {
+    const diffTxt = s.diff > 0 ? `+${fmt(s.diff)} más` : s.diff < 0 ? `${fmt(s.diff)} menos` : 'igual';
+    const estrella = i === 0 ? ' ⭐' : '';
+    return `
+      <div style="background:white;border:2px solid ${colores[i]};border-radius:14px;padding:14px;text-align:center;cursor:pointer;" onclick="toast('💡 Precio sugerido: ${fmt(s.precio)}')">
+        <div style="font-size:24px;font-weight:900;color:${colores[i]};">${fmt(s.precio)}${estrella}</div>
+        <div style="font-size:11px;color:#888;margin-top:3px;">${diffTxt} · ${s.ganPct}% ganancia</div>
+      </div>`;
+  }).join('');
+
+  res.style.display='block'; vacio.style.display='none';
+}
+
+// ═══════════════════════════════════════════════════
+// LISTA DE COMPRAS
+// ═══════════════════════════════════════════════════
+let comprasItems = []; // [{recetaId, piezas}]
+
+function renderComprasRecetas(){
+  const el = document.getElementById('compras-recetas-lista');
+  if(!comprasItems.length){ el.innerHTML=''; actualizarListaCompras(); return; }
+  el.innerHTML = comprasItems.map((item, i) => {
+    const r = recetas.find(x => String(x.id) === String(item.recetaId));
+    if(!r) return '';
+    const info = CATS[r.cat]||{emoji:'📦',unidad:'pieza'};
+    return `
+      <div style="display:flex;align-items:center;gap:10px;background:var(--crema);border-radius:12px;padding:10px 12px;margin-bottom:8px;border:1.5px solid var(--borde);">
+        <div style="flex:1;font-size:14px;font-weight:800;color:var(--cafe);">${info.emoji} ${r.nombre}</div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <label style="font-size:11px;color:var(--texto2);font-weight:700;">${info.unidad}s:</label>
+          <input type="number" min="1" value="${item.piezas}" oninput="comprasItems[${i}].piezas=parseInt(this.value)||1;actualizarListaCompras()"
+            style="width:64px;padding:6px 8px;border:1.5px solid var(--borde);border-radius:8px;font-family:'Nunito',sans-serif;font-size:14px;font-weight:800;text-align:center;color:var(--cafe);">
+        </div>
+        <button onclick="comprasItems.splice(${i},1);renderComprasRecetas()" style="background:none;border:none;font-size:18px;cursor:pointer;color:#c0392b;">✕</button>
+      </div>`;
+  }).join('');
+  actualizarListaCompras();
+}
+
+function agregarRecetaCompra(){
+  if(!recetas.length){ toast('⚠️ Primero crea recetas'); return; }
+  // Mostrar selector rápido
+  const nombres = recetas.map((r,i) => `${i+1}. ${r.nombre}`).join('\n');
+  const idx = recetas.findIndex(r => !comprasItems.find(c => String(c.recetaId) === String(r.id)));
+  if(idx === -1){ toast('✅ Ya agregaste todas tus recetas'); return; }
+  comprasItems.push({recetaId: recetas[idx].id, piezas: 10});
+  renderComprasRecetas();
+}
+
+function actualizarListaCompras(){
+  const res = document.getElementById('compras-resultado');
+  const vacio = document.getElementById('compras-vacio');
+  const elIng = document.getElementById('compras-ingredientes');
+  const elTot = document.getElementById('compras-total');
+
+  if(!comprasItems.length){ res.style.display='none'; vacio.style.display='block'; return; }
+
+  // Consolidar ingredientes de todas las recetas × piezas
+  const consolidado = {}; // nombre → {nombre, cantidad, unidad, costoTotal}
+  let costoTotal = 0;
+
+  comprasItems.forEach(item => {
+    const r = recetas.find(x => String(x.id) === String(item.recetaId));
+    if(!r) return;
+    const factor = item.piezas / (r.porciones || 1);
+    (r.ingredientes||[]).forEach(ing => {
+      const key = ing.nombre.toLowerCase().trim();
+      const cantNecesaria = (parseFloat(ing.usaQ)||0) * factor;
+      const costoIng = ingCostoSafe(ing) * factor;
+      if(!consolidado[key]){
+        consolidado[key] = {nombre: ing.nombre, cantidad: 0, unidad: ing.usaU||'', costoTotal: 0};
+      }
+      consolidado[key].cantidad += cantNecesaria;
+      consolidado[key].costoTotal += costoIng;
+      costoTotal += costoIng;
+    });
+  });
+
+  const lista = Object.values(consolidado).sort((a,b) => b.costoTotal - a.costoTotal);
+
+  elIng.innerHTML = lista.map(ing => `
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:9px 12px;background:white;border-radius:10px;margin-bottom:6px;border:1px solid var(--borde);">
+      <div>
+        <div style="font-size:14px;font-weight:700;color:var(--texto);">${ing.nombre}</div>
+        <div style="font-size:12px;color:var(--texto2);">${ing.cantidad.toFixed(1)} ${ing.unidad}</div>
+      </div>
+      <div style="font-size:14px;font-weight:900;color:#e65100;">${fmt(ing.costoTotal)}</div>
+    </div>`).join('');
+
+  elTot.textContent = fmt(costoTotal);
+  res.style.display='block'; vacio.style.display='none';
+}
+
+function copiarListaCompras(){
+  const lista = Object.values((() => {
+    const c = {};
+    comprasItems.forEach(item => {
+      const r = recetas.find(x => String(x.id) === String(item.recetaId));
+      if(!r) return;
+      const factor = item.piezas / (r.porciones||1);
+      (r.ingredientes||[]).forEach(ing => {
+        const key = ing.nombre.toLowerCase().trim();
+        if(!c[key]) c[key] = {nombre: ing.nombre, cantidad: 0, unidad: ing.usaU||''};
+        c[key].cantidad += (parseFloat(ing.usaQ)||0) * factor;
+      });
+    });
+    return c;
+  })());
+  const txt = '🛒 Lista de compras — Mi Costeo\n\n' +
+    lista.map(i => `• ${i.nombre}: ${i.cantidad.toFixed(1)} ${i.unidad}`).join('\n');
+  navigator.clipboard.writeText(txt).then(() => toast('📋 Lista copiada')).catch(() => {
+    const el = document.createElement('textarea');
+    el.value = txt; document.body.appendChild(el); el.select();
+    document.execCommand('copy'); document.body.removeChild(el);
+    toast('📋 Lista copiada');
+  });
+}
+
+function simActualizar(){
+  const recetaId = document.getElementById('sim-receta').value;
+  const dia = parseInt(document.getElementById('sim-dia').value) || 0;
+  const dias = parseInt(document.getElementById('sim-dias').value) || 5;
+  const resultado = document.getElementById('sim-resultado');
+  const vacio = document.getElementById('sim-vacio');
+
+  if(!recetaId || dia === 0){
+    resultado.style.display = 'none';
+    vacio.style.display = 'block';
+    return;
+  }
+
+  const r = recetas.find(x => String(x.id) === String(recetaId));
+  if(!r){ resultado.style.display='none'; vacio.style.display='block'; return; }
+
+  const piezasSem = dia * dias;
+  const piezasMes = piezasSem * 4;
+  const ingresoSem = piezasSem * r.precio;
+  const gananciaSem = piezasSem * r.ganancia;
+  const ingresoMes = piezasMes * r.precio;
+  const gananciaMes = piezasMes * r.ganancia;
+
+  document.getElementById('sim-piezas-sem').textContent = piezasSem.toLocaleString('es-MX');
+  document.getElementById('sim-ingreso').textContent = fmt(ingresoSem);
+  document.getElementById('sim-ganancia').textContent = fmt(gananciaSem);
+  document.getElementById('sim-mes-ingreso').textContent = fmt(ingresoMes);
+  document.getElementById('sim-mes-ganancia').textContent = fmt(gananciaMes);
+
+  resultado.style.display = 'block';
+  vacio.style.display = 'none';
+}
+
+function renderRanking(){
+  const el = document.getElementById('ranking-lista');
+  if(!recetas.length){
+    el.innerHTML = `<div class="vacio"><div class="vacio-emoji">📊</div><div class="vacio-txt">Aún no tienes recetas</div><div class="vacio-sub">Crea recetas para ver cuáles te dejan más ganancia.</div></div>`;
+    return;
+  }
+
+  // Sort by ganancia % desc
+  const sorted = [...recetas].sort((a,b) => b.margen - a.margen);
+  const maxGanancia = sorted[0].ganancia;
+
+  el.innerHTML = sorted.map((r, i) => {
+    const info = CATS[r.cat] || {emoji:'📦', unidad:'pieza'};
+    const medallas = ['🥇','🥈','🥉'];
+    const medalla = medallas[i] || `#${i+1}`;
+    const barWidth = maxGanancia > 0 ? Math.round((r.ganancia / maxGanancia) * 100) : 0;
+    const colorBar = i===0 ? '#d4a847' : i===1 ? '#a8a8a8' : i===2 ? '#cd7f32' : '#4a7c59';
+    return `
+      <div style="background:var(--blanco);border-radius:16px;padding:16px;margin-bottom:12px;box-shadow:0 2px 10px rgba(0,0,0,0.06);border-left:4px solid ${colorBar};">
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px;">
+          <div style="font-size:28px;flex-shrink:0;">${medalla}</div>
+          <div style="flex:1;min-width:0;">
+            <div style="font-size:15px;font-weight:900;color:var(--cafe);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${r.nombre}</div>
+            <div style="font-size:12px;color:var(--texto2);">${info.emoji} ${CATS[r.cat]?.nombre||r.cat} · ${r.porciones} ${info.unidad}(s)</div>
+          </div>
+          <div style="text-align:right;flex-shrink:0;">
+            <div style="font-size:18px;font-weight:900;color:#4a7c59;">${r.margen}%</div>
+            <div style="font-size:11px;color:var(--texto2);">ganancia</div>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px;">
+          <div style="background:var(--crema);border-radius:10px;padding:8px;text-align:center;">
+            <div style="font-size:14px;font-weight:900;color:var(--rojo);">${fmt(r.costoPieza)}</div>
+            <div style="font-size:10px;color:var(--texto2);">costo/${info.unidad}</div>
+          </div>
+          <div style="background:var(--crema);border-radius:10px;padding:8px;text-align:center;">
+            <div style="font-size:14px;font-weight:900;color:#1a73e8;">${fmt(r.precio)}</div>
+            <div style="font-size:10px;color:var(--texto2);">precio venta</div>
+          </div>
+          <div style="background:#e8f5e9;border-radius:10px;padding:8px;text-align:center;">
+            <div style="font-size:14px;font-weight:900;color:#4a7c59;">+${fmt(r.ganancia)}</div>
+            <div style="font-size:10px;color:var(--texto2);">ganancia/${info.unidad}</div>
+          </div>
+        </div>
+        <div style="background:#f5f5f5;border-radius:6px;height:8px;overflow:hidden;">
+          <div style="height:100%;width:${barWidth}%;background:${colorBar};border-radius:6px;transition:width 0.6s ease;"></div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+
+// ═══════════════════════════════════════════════════
+// FOTO DEL PRODUCTO
+// ═══════════════════════════════════════════════════
+let fotoBase64 = null;
+
+function cargarFoto(event){
+  const file = event.target.files[0];
+  if(!file) return;
+  const reader = new FileReader();
+  reader.onload = function(e){
+    fotoBase64 = e.target.result;
+    document.getElementById('foto-preview').src = fotoBase64;
+    document.getElementById('foto-preview-wrap').style.display = 'block';
+    document.getElementById('foto-btn-wrap').style.display = 'none';
+  };
+  reader.readAsDataURL(file);
+}
+
+function quitarFoto(){
+  fotoBase64 = null;
+  document.getElementById('foto-preview').src = '';
+  document.getElementById('foto-preview-wrap').style.display = 'none';
+  document.getElementById('foto-btn-wrap').style.display = 'block';
+  document.getElementById('f-foto').value = '';
+}
+
+function resetFoto(){
+  fotoBase64 = null;
+  const prev = document.getElementById('foto-preview');
+  if(prev){ prev.src = ''; }
+  const wrap = document.getElementById('foto-preview-wrap');
+  if(wrap) wrap.style.display = 'none';
+  const btn = document.getElementById('foto-btn-wrap');
+  if(btn) btn.style.display = 'block';
+  const inp = document.getElementById('f-foto');
+  if(inp) inp.value = '';
+}
+
+function cargarFotoEnForm(src){
+  if(!src){ resetFoto(); return; }
+  fotoBase64 = src;
+  document.getElementById('foto-preview').src = src;
+  document.getElementById('foto-preview-wrap').style.display = 'block';
+  document.getElementById('foto-btn-wrap').style.display = 'none';
+}
+
+// ═══════════════════════════════════════════════════
+// AUTOCOMPLETADO DE INSUMOS EN RECETA
+// ═══════════════════════════════════════════════════
+function buscarInsumo(ingId, texto){
+  const sug = document.getElementById('sug-'+ingId);
+  if(!sug) return;
+  if(!texto || texto.length < 1){ sug.style.display='none'; return; }
+
+  const txt = texto.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
+  const coincidencias = insumos.filter(ins => {
+    const nombre = ins.nombre.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
+    return nombre.includes(txt);
+  }).slice(0,6);
+
+  if(coincidencias.length === 0){ sug.style.display='none'; return; }
+
+  sug.innerHTML = coincidencias.map(ins => `
+    <div class="sug-item" onmousedown="aplicarInsumo('${ingId}','${ins.id}')">
+      <div>
+        <div class="sug-nombre">${ins.nombre}</div>
+        <div class="sug-detalle">${ins.compraQ} ${ins.compraU} — $${parseFloat(ins.costo).toFixed(2)}</div>
+      </div>
+      <span style="font-size:18px;">→</span>
+    </div>`).join('');
+  sug.style.display = 'block';
+}
+
+function aplicarInsumo(ingId, insumoId){
+  const ins = insumos.find(i => i.id === insumoId);
+  if(!ins) return;
+  const ing = ingredientes.find(i => i.id === ingId);
+  if(!ing) return;
+
+  // Rellenar datos del insumo
+  ing.nombre  = ins.nombre;
+  ing.compraQ = ins.compraQ;
+  ing.compraU = ins.compraU;
+  ing.costo   = ins.costo;
+
+  // Actualizar UI del row
+  const row = document.getElementById('ir-'+ingId);
+  if(row){
+    // Nombre
+    row.querySelector('.ing-nombre-mobile input').value = ins.nombre;
+    // compraQ
+    const inputs = row.querySelectorAll('input[type=number]');
+    if(inputs[0]) inputs[0].value = ins.compraQ;
+    // compraU select
+    const selects = row.querySelectorAll('select');
+    if(selects[0]) selects[0].value = ins.compraU;
+    // costo
+    if(inputs[1]) inputs[1].value = ins.costo;
+  }
+
+  ocultarSugerencias(ingId);
+  recalcular();
+  toast('✅ ' + ins.nombre + ' — datos rellenados automáticamente');
+}
+
+function ocultarSugerencias(ingId){
+  const sug = document.getElementById('sug-'+ingId);
+  if(sug) sug.style.display = 'none';
+}
+
+// ═══════════════════════════════════════════════════
+// CATÁLOGO DE INSUMOS
+// ═══════════════════════════════════════════════════
+let insumos = JSON.parse(localStorage.getItem('mc_insumos') || '[]');
+let editandoInsumoId = null;
+const CAT_INSUMO = {
+  basico:'🌾 Básico', lacteo:'🥛 Lácteo', proteina:'🥩 Proteína',
+  verdura:'🥦 Verdura/Fruta', condimento:'🧂 Condimento', empaque:'📦 Empaque', otro:'📋 Otro'
+};
+
+function abrirFormInsumo(id){
+  editandoInsumoId = id || null;
+  const wrap = document.getElementById('form-insumo-wrap');
+  const titulo = document.getElementById('form-insumo-titulo');
+  if(id){
+    const ins = insumos.find(i=>i.id===id);
+    if(!ins) return;
+    titulo.textContent = 'Editar insumo';
+    document.getElementById('ins-nombre').value    = ins.nombre;
+    document.getElementById('ins-cat').value       = ins.cat||'basico';
+    document.getElementById('ins-compraQ').value   = ins.compraQ;
+    document.getElementById('ins-compraU').value   = ins.compraU;
+    document.getElementById('ins-costo').value     = ins.costo;
+    document.getElementById('ins-merma').value     = ins.merma||0;
+    document.getElementById('ins-proveedor').value = ins.proveedor||'';
+    const ivaVal = ins.ivaCompra||0;
+    document.querySelectorAll('input[name="ins-iva-grupo"]').forEach(r=>{ r.checked = parseInt(r.value)===ivaVal; });
+  } else {
+    titulo.textContent = 'Agregar insumo';
+    document.getElementById('ins-nombre').value    = '';
+    document.getElementById('ins-cat').value       = 'basico';
+    document.getElementById('ins-compraQ').value   = 1;
+    document.getElementById('ins-compraU').value   = 'kg';
+    document.getElementById('ins-costo').value     = 0;
+    document.getElementById('ins-merma').value     = 0;
+    document.getElementById('ins-proveedor').value = '';
+  }
+  wrap.style.display = 'flex';
+  document.getElementById('ins-nombre').focus();
+}
+
+function cerrarFormInsumo(){
+  document.getElementById('form-insumo-wrap').style.display = 'none';
+  editandoInsumoId = null;
+}
+
+function guardarInsumo(){
+  const nombre = document.getElementById('ins-nombre').value.trim();
+  if(!nombre){ toast('⚠️ Escribe el nombre del insumo'); return; }
+  const ins = {
+    id: editandoInsumoId || String(Date.now()),
+    nombre,
+    cat:       document.getElementById('ins-cat').value,
+    compraQ:   parseFloat(document.getElementById('ins-compraQ').value)||1,
+    compraU:   document.getElementById('ins-compraU').value,
+    costo:     parseFloat(document.getElementById('ins-costo').value)||0,
+    merma:     parseFloat(document.getElementById('ins-merma').value)||0,
+    ivaCompra: parseInt(document.querySelector('input[name="ins-iva-grupo"]:checked')?.value||'0'),
+    proveedor: document.getElementById('ins-proveedor').value.trim(),
+    updated:   new Date().toLocaleDateString('es-MX')
+  };
+  if(editandoInsumoId){
+    const idx = insumos.findIndex(i=>i.id===editandoInsumoId);
+    if(idx>=0) insumos[idx] = ins;
+  } else {
+    insumos.push(ins);
+  }
+  localStorage.setItem('mc_insumos', JSON.stringify(insumos));
+  cerrarFormInsumo();
+  renderInsumos();
+  toast('✅ Insumo guardado');
+}
+
+function borrarInsumo(id){
+  const ins = insumos.find(i=>i.id===id);
+  const nombre = ins ? ins.nombre : "insumo";
+  insumos = insumos.filter(i=>i.id!==id);
+  localStorage.setItem("mc_insumos", JSON.stringify(insumos));
+  renderInsumos();
+  toast("Insumo eliminado");
+}
+
+function usarInsumoEnReceta(id){
+  const ins = insumos.find(i=>i.id===id);
+  if(!ins) return;
+  // Agrega el insumo como ingrediente en el formulario actual
+  const newIng = {
+    id: String(Date.now()+Math.random()),
+    nombre: ins.nombre,
+    compraQ: ins.compraQ,
+    compraU: ins.compraU,
+    costo: ins.costo,
+    usaQ: ins.compraQ,
+    usaU: ins.compraU,
+    merma: ins.merma||0
+  };
+  ingredientes.push(newIng);
+  agregarIng(newIng);
+  irA('nueva');
+  toast('✅ ' + ins.nombre + ' agregado a la receta');
+}
+
+function renderInsumos(){
+  const lista = document.getElementById('insumos-lista');
+  if(!lista) return;
+  const q = (document.getElementById('buscador-insumo')?.value||'').toLowerCase();
+  const filtrados = insumos.filter(i=> !q || i.nombre.toLowerCase().includes(q) || (i.proveedor||'').toLowerCase().includes(q));
+
+  if(!filtrados.length){
+    lista.innerHTML = `<div class="vacio" style="margin-top:0;">
+      <div class="vacio-emoji">${insumos.length?'🔍':'🧺'}</div>
+      <div class="vacio-txt">${insumos.length?'No encontré ese insumo':'Catálogo vacío'}</div>
+      <div class="vacio-sub">${insumos.length?'Prueba con otro nombre':'Agrega tus ingredientes más usados aquí'}</div>
+      ${!insumos.length?'<button class="btn-principal" onclick="abrirFormInsumo()">+ Agregar primer insumo</button>':''}
+    </div>`;
+    return;
+  }
+
+  // Agrupar por categoría
+  const grupos = {};
+  filtrados.forEach(i=>{ const c=i.cat||'otro'; if(!grupos[c]) grupos[c]=[]; grupos[c].push(i); });
+
+  lista.innerHTML = Object.entries(grupos).map(([cat, items])=>`
+    <div style="margin-bottom:20px;">
+      <div class="seccion-titulo">${CAT_INSUMO[cat]||cat}</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;">
+        ${items.map(ins=>{
+          const pxU = ins.compraQ>0 ? (ins.costo/ins.compraQ).toFixed(2) : '0.00';
+          const mermaTag = ins.merma>0 ? `<span style="background:#fff8e1;color:#f57f17;font-size:10px;font-weight:800;padding:2px 7px;border-radius:6px;">merma ${ins.merma}%</span>` : '';
+          const ivaTag = ins.ivaCompra>0 ? `<span style="background:#e8f0fe;color:#1a73e8;font-size:10px;font-weight:800;padding:2px 7px;border-radius:6px;">IVA ${ins.ivaCompra}% incl.</span>` : '';
+          return `<div style="background:var(--blanco);border:1.5px solid var(--borde);border-radius:14px;padding:14px;box-shadow:0 2px 8px var(--sombra);">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:6px;">
+              <div style="font-family:'Lora',serif;font-size:15px;color:var(--cafe);font-weight:600;">${ins.nombre}</div>
+              ${mermaTag} ${ivaTag}
+            </div>
+            <div style="font-size:12px;color:var(--texto2);margin-bottom:8px;">
+              ${ins.compraQ} ${ins.compraU} = ${fmt(ins.costo)}
+              <span style="color:var(--cafe-claro);font-weight:700;"> · ${fmt(parseFloat(pxU))} por ${ins.compraU}</span>
+            </div>
+            ${ins.proveedor?`<div style="font-size:11px;color:var(--texto2);margin-bottom:8px;">🏪 ${ins.proveedor}</div>`:''}
+            <div style="font-size:11px;color:var(--texto2);margin-bottom:10px;">Actualizado: ${ins.updated||'—'}</div>
+            <div style="display:flex;gap:6px;">
+              <button onclick="usarInsumoEnReceta('${ins.id}')" style="flex:1;padding:8px;background:var(--verde);color:white;border:none;border-radius:9px;font-family:'Nunito',sans-serif;font-size:12px;font-weight:700;cursor:pointer;">+ Usar en receta</button>
+              <button onclick="abrirFormInsumo('${ins.id}')" style="padding:8px 12px;background:var(--crema2);border:1.5px solid var(--borde);color:var(--cafe);border-radius:9px;font-family:'Nunito',sans-serif;font-size:12px;font-weight:700;cursor:pointer;">✏️</button>
+              <button onclick="borrarInsumo('${ins.id}')" style="padding:8px 12px;background:none;border:1.5px solid #e8b8b8;color:#c0392b;border-radius:9px;font-family:'Nunito',sans-serif;font-size:12px;font-weight:700;cursor:pointer;">🗑</button>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>
+  `).join('');
+}
+
+// ═══════════════════════════════════════════════════
+// BUSCADOR Y FILTROS DE RECETAS
+// ═══════════════════════════════════════════════════
+function filtrarRecetas(){
+  const q      = (document.getElementById('buscador')?.value||'').toLowerCase();
+  const cat    = document.getElementById('filtro-cat')?.value||'';
+  const orden  = document.getElementById('filtro-orden')?.value||'fecha';
+
+  let lista = [...recetas].filter(r=>{
+    const matchNombre = !q || r.nombre.toLowerCase().includes(q);
+    const matchCat    = !cat || r.cat===cat;
+    return matchNombre && matchCat;
+  });
+
+  if(orden==='nombre')  lista.sort((a,b)=>a.nombre.localeCompare(b.nombre));
+  if(orden==='precio')  lista.sort((a,b)=>b.precio-a.precio);
+  if(orden==='margen')  lista.sort((a,b)=>b.margen-a.margen);
+  // fecha: ya están en orden de inserción (más reciente = último)
+  if(orden==='fecha')   lista.reverse();
+
+  const conteo = document.getElementById('conteo-filtro');
+  if(conteo) conteo.textContent = lista.length !== recetas.length ? `(${lista.length} de ${recetas.length})` : `(${recetas.length})`;
+
+  renderCards(lista);
+}
+
+function renderCards(lista){
+  const grid = document.getElementById('recetas-grid');
+  grid.querySelectorAll('.receta-card').forEach(e=>e.remove());
+  const vacio = document.getElementById('vacio-estado');
+
+  if(!recetas.length){
+    vacio.style.display='block';
+    return;
+  }
+  vacio.style.display='none';
+
+  if(!lista.length){
+    const noResult = document.createElement('div');
+    noResult.id='no-result';
+    noResult.className='vacio';
+    noResult.innerHTML=`<div class="vacio-emoji">🔍</div><div class="vacio-txt">No encontré esa receta</div><div class="vacio-sub">Prueba con otro nombre o categoría</div>`;
+    grid.appendChild(noResult);
+    return;
+  }
+  document.getElementById('no-result')?.remove();
+
+  lista.forEach(r=>{
+    const info=CATS[r.cat]||{emoji:'📦',nombre:r.cat||'',unidad:'pieza'};
+    const margenClass=r.margen>=60?'verde':r.margen>=35?'cafe':'terra';
+    const card=document.createElement('div');
+    card.className='receta-card';
+    card.innerHTML=`
+      <div class="receta-card-top">
+        <div class="receta-nombre">${r.nombre}</div>
+        <span class="cat-badge cat-${r.cat}">${info.emoji} ${info.nombre}</span>
+      </div>
+      <div class="receta-piezas">${r.porciones} ${info.unidad}(s) · ${r.fecha}</div>
+      <div class="receta-nums">
+        <div class="rn"><div class="rn-label">Costo/${info.unidad}</div><div class="rn-val cafe">${fmt(r.costoPieza)}</div></div>
+        <div class="rn"><div class="rn-label">Precio venta</div><div class="rn-val verde">${fmt(r.precio)}</div></div>
+        <div class="rn"><div class="rn-label">Ganancia</div><div class="rn-val ${margenClass}">${r.margen}%</div></div>
+        <div class="rn"><div class="rn-label">Mínimo venta</div><div class="rn-val azul">${fmt(r.precioMin||r.costoPieza)}</div></div>
+      </div>
+      <div class="card-botones">
+        <button class="btn-ver" onclick="verDetalle(${r.id})">👁 Ver detalle</button>
+        <button class="btn-editar" onclick="editarRecetaConControl(${r.id})">✏️ Editar</button>
+        <button class="btn-duplicar" onclick="duplicarReceta(${r.id})" title="Duplicar receta">⧉</button>
+        <button class="btn-borrar" onclick="borrarReceta(${r.id})">🗑</button>
+      </div>
+    `;
+    grid.appendChild(card);
+  });
+}
+
+// ═══════════════════════════════════════════════════
+// SISTEMA DE ACTIVACIÓN
+// ═══════════════════════════════════════════════════
+const LIMITE_DEMO = 3;
+
+// Generador de código — misma función que usa el archivo de la vendedora
+function generarCodigo(nombre) {
+  const n = nombre.toUpperCase().trim().replace(/\s+/g, '');
+  const SALT = 'MICOSTEO2026';
+  const base = n + SALT;
+  let h = 0;
+  for (let i = 0; i < base.length; i++) {
+    h = ((h << 5) - h) + base.charCodeAt(i);
+    h |= 0;
+  }
+  const parte1 = n.substring(0, 4).padEnd(4, 'X');
+  const parte2 = Math.abs(h % 9000 + 1000).toString();
+  return parte1 + '-' + parte2;
+}
+
+// ═══════════════════════════════════════════════════
+// CÓDIGO TEMPORAL DE CLASE — válido 24 horas
+// ═══════════════════════════════════════════════════
+// Formato: CLASE-DDMMYYYY  Ej: CLASE-15012026
+// Solo funciona el día que se genera y el siguiente
+
+function validarCodigoTemporal(codigo) {
+  if (!codigo.startsWith('CLASE-')) return false;
+  const parte = codigo.replace('CLASE-', '');
+
+  // Formato con fecha+hora+minuto de vencimiento: DDMMYYYYHHMM (12 chars)
+  // El código vence exactamente en la fecha/hora/minuto que indica
+  if (parte.length === 12) {
+    const dia  = parseInt(parte.substring(0,2));
+    const mes  = parseInt(parte.substring(2,4)) - 1;
+    const anio = parseInt(parte.substring(4,8));
+    const hh   = parseInt(parte.substring(8,10));
+    const min  = parseInt(parte.substring(10,12));
+    const vencimiento = new Date(anio, mes, dia, hh, min, 59);
+    const ahora = new Date();
+    // Válido desde hasta 24h antes del vencimiento (para códigos de días futuros)
+    const inicio = new Date(vencimiento.getTime() - 24*60*60*1000);
+    return ahora >= inicio && ahora <= vencimiento;
+  }
+
+  // Formato con hora sola: DDMMYYYYHH (10 chars) — compatibilidad
+  if (parte.length === 10) {
+    const dia  = parseInt(parte.substring(0,2));
+    const mes  = parseInt(parte.substring(2,4)) - 1;
+    const anio = parseInt(parte.substring(4,8));
+    const hora = parseInt(parte.substring(8,10));
+    const inicio  = new Date(anio, mes, dia, hora, 0, 0);
+    const limite  = new Date(anio, mes, dia, hora, 59, 59);
+    const ahora   = new Date();
+    return ahora >= inicio && ahora <= limite;
+  }
+
+  // Formato fecha sola: DDMMYYYY (8 chars) — compatibilidad
+  if (parte.length === 8) {
+    const dia  = parseInt(parte.substring(0,2));
+    const mes  = parseInt(parte.substring(2,4)) - 1;
+    const anio = parseInt(parte.substring(4,8));
+    const fechaCodigo = new Date(anio, mes, dia);
+    const ahora = new Date();
+    const hoy   = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
+    const limite = new Date(fechaCodigo);
+    limite.setDate(limite.getDate() + 1);
+    limite.setHours(23, 59, 59);
+    return fechaCodigo <= hoy && ahora <= limite;
+  }
+
+  return false;
+}
+
+// generarCodigoClase — usado solo por compatibilidad
+function generarCodigoClase(fecha) {
+  const d = fecha || new Date();
+  const dd   = String(d.getDate()).padStart(2,'0');
+  const mm   = String(d.getMonth()+1).padStart(2,'0');
+  const yyyy = d.getFullYear();
+  const hh   = String(d.getHours()).padStart(2,'0');
+  const min  = String(d.getMinutes()).padStart(2,'0');
+  return `CLASE-${dd}${mm}${yyyy}${hh}${min}`;
+}
+
+function validarCodigo(codigo) {
+  // Primero verificar si es código temporal de clase
+  if (validarCodigoTemporal(codigo)) return true;
+
+  // Si no, verificar código personal permanente XXXX-NNN o XXXX-NNNN
+  const regex = /^[A-Z]{1,8}-\d{3,4}$/;
+  if (!regex.test(codigo)) return false;
+  const nombre = codigo.split('-')[0];
+  const codigoEsperado = generarCodigo(nombre);
+  return codigo === codigoEsperado;
+}
+
+async function activar() {
+  const codigo = document.getElementById('inp-codigo').value.trim().toUpperCase();
+  const msg    = document.getElementById('msg-codigo');
+  const btn    = document.querySelector('[onclick="activar()"]');
+  if(!codigo){ msg.textContent='⚠️ Escribe tu código'; msg.style.color='#c95e3a'; return; }
+
+  // Códigos de clase temporales — validar localmente sin Firebase
+  if(codigo.startsWith('CLASE-')){
+    if(validarCodigoTemporal(codigo)){
+      activarLocal(codigo);
+    } else {
+      mostrarErrorCodigo('❌ Este código de clase ya venció o no es válido.');
+    }
+    return;
+  }
+
+  // Códigos personales — verificar en Firebase
+  msg.textContent = '🔄 Verificando código…';
+  msg.style.color = '#a8714a';
+  if(btn) btn.disabled = true;
+
+  // Si Firebase no está listo aún, intentar validación local como respaldo
+  if(!window._fbListo){
+    if(validarCodigo(codigo)){
+      activarLocal(codigo);
+    } else {
+      mostrarErrorCodigo('❌ Código incorrecto. Revisa que esté bien escrito.');
+    }
+    if(btn) btn.disabled = false;
+    return;
+  }
+
+  const resultado = await window._fb.verificarCodigo(codigo);
+
+  if(resultado.offline){
+    // Sin internet — intentar validación local
+    if(validarCodigo(codigo)){
+      activarLocal(codigo);
+      toast('⚠️ Activado sin conexión — se sincronizará luego');
+    } else {
+      mostrarErrorCodigo('❌ Sin conexión a internet. Conéctate e intenta de nuevo.');
+    }
+  } else if(resultado.ok){
+    // Registrar activación en Firebase
+    const dispositivo = `${navigator.platform} — ${new Date().toLocaleDateString('es-MX')}`;
+    await window._fb.registrarActivacion(codigo, dispositivo);
+    const tipo = (resultado.data?.tipo || 'completo').toLowerCase().trim();
+    console.log('Firebase tipo recibido:', resultado.data?.tipo, '→ usando:', tipo);
+    activarLocal(codigo, tipo);
+  } else {
+    // Firebase dice que no existe — intentar validación local como respaldo
+    if(validarCodigo(codigo)){
+      activarLocal(codigo, 'completo');
+    } else {
+      mostrarErrorCodigo('❌ Código incorrecto. Revisa que esté bien escrito.');
+    }
+  }
+
+  if(btn) btn.disabled = false;
+}
+
+function activarLocal(codigo, tipo='completo'){
+  const msg = document.getElementById('msg-codigo');
+  localStorage.setItem('mc_activada', codigo);
+  localStorage.setItem('mc_modo', tipo); // 'completo' | 'pro'
+  // Re-cifrar datos existentes con nuevo código como clave
+  const recetasPlain = localStorage.getItem('mc_recetas');
+  if(recetasPlain){
+    try{
+      const parsed = JSON.parse(recetasPlain); // datos viejos sin cifrar
+      lsSet('mc_recetas', parsed);
+      localStorage.removeItem('mc_recetas_plain');
+    } catch(e){}
+  }
+  msg.textContent = tipo === 'pro' ? '✅ ¡Código Pro correcto!' : '✅ ¡Código correcto!';
+  msg.style.color = '#4a7c59';
+  setTimeout(() => {
+    document.getElementById('pantalla-activacion').style.display = 'none';
+    const emoji = tipo === 'pro' ? '🚀' : '🍞';
+    toast(`🎉 ¡App activada! Bienvenida ${emoji}`);
+    irA('inicio');
+  }, 800);
+}
+
+function mostrarErrorCodigo(txt){
+  const msg = document.getElementById('msg-codigo');
+  const inp = document.getElementById('inp-codigo');
+  msg.textContent = txt;
+  msg.style.color = '#c95e3a';
+  if(inp){ inp.style.borderColor='#c95e3a'; setTimeout(()=>inp.style.borderColor='#e0cbb0',2000); }
+}
+
+function usarDemo() {
+  const total = recetas.length;
+  if (total >= LIMITE_DEMO) {
+    document.getElementById('bloque-demo').innerHTML = `
+      <div style="font-size:13px;color:#c95e3a;line-height:1.7;font-weight:700;">
+        🔒 Ya usaste las 3 recetas de la versión demo.<br>
+        <span style="color:#6b4e35;font-weight:400;">Para guardar más recetas necesitas activar la app con tu código. Escríbele a quien te la compartió.</span>
+      </div>`;
+    return;
+  }
+  localStorage.setItem('mc_modo', 'demo');
+  document.getElementById('pantalla-activacion').style.display = 'none';
+  irA('inicio');
+}
+
+function verificarActivacion() {
+  const modo = localStorage.getItem('mc_modo');
+  const activada = localStorage.getItem('mc_activada');
+  const pantalla = document.getElementById('pantalla-activacion');
+
+  // Ya activada con código válido (completo o pro)
+  const modoNorm = (modo || '').toLowerCase().trim();
+  if ((modoNorm === 'completo' || modoNorm === 'pro') && activada && validarCodigo(activada)) {
+    pantalla.style.display = 'none';
+    setTimeout(() => irA('inicio'), 200);
+    return;
+  }
+  // Modo demo activo
+  if (modoNorm === 'demo') {
+    pantalla.style.display = 'none';
+    setTimeout(() => irA('inicio'), 200);
+    return;
+  }
+
+  // Modo demo — mostrar si aún tiene recetas disponibles
+  const cont = document.getElementById('demo-contador');
+  if (cont) cont.textContent = recetas.length + ' / ' + LIMITE_DEMO;
+  pantalla.style.display = 'flex';
+  pantalla.style.alignItems = 'flex-start';
+}
+
+// Bloquear guardar si demo llena
+const _guardarOriginal = guardar;
+guardar = function() {
+  const modo = localStorage.getItem('mc_modo');
+  const activada = localStorage.getItem('mc_activada');
+  const modoN = (modo || '').toLowerCase().trim();
+  const esCompleta = (modoN === 'completo' || modoN === 'pro') && activada && validarCodigo(activada);
+  if (!esCompleta && recetas.length >= LIMITE_DEMO && !editandoId) {
+    toast('🔒 Límite demo alcanzado. Activa tu app para guardar más recetas.');
+    setTimeout(() => {
+      localStorage.removeItem('mc_modo');
+      verificarActivacion();
+    }, 1500);
+    return;
+  }
+  _guardarOriginal();
+};
+
+
+// ═══════════════════════════════════════════════════
+// PWA — INSTALACIÓN Y CACHE OFFLINE
+// ═══════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════
+// PWA COMPLETA — Manifest + Service Worker
+// ═══════════════════════════════════════════════════
+
+// 1. Ícono SVG como base64 para el manifest
+const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="80" fill="#5c3317"/>
+  <rect width="512" height="512" rx="80" fill="#7c4f2f" opacity=".6"/>
+  <!-- Pan de molde estilizado -->
+  <ellipse cx="256" cy="210" rx="175" ry="90" fill="#d4a847"/>
+  <rect x="81" y="210" width="350" height="130" rx="0" fill="#c95e3a"/>
+  <rect x="81" y="300" width="350" height="50" rx="20" fill="#a8714a"/>
+  <ellipse cx="256" cy="210" rx="175" ry="90" fill="#f0c96a"/>
+  <ellipse cx="256" cy="200" rx="150" ry="72" fill="#d4a847"/>
+  <text x="256" y="420" font-size="120" text-anchor="middle" fill="#fdf6ee" font-family="Arial">🍞</text>
+</svg>`;
+const ICON_B64 = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(ICON_SVG)));
+
+// 2. Inyectar manifest dinámico con todos los tamaños
+function inyectarManifest(){
+  const manifest = {
+    name: 'Mi Costeo',
+    short_name: 'Mi Costeo',
+    description: 'Calcula el precio justo de tus recetas — app para emprendedoras de alimentos en México',
+    start_url: './',
+    scope: './',
+    display: 'standalone',
+    orientation: 'portrait-primary',
+    background_color: '#fdf6ee',
+    theme_color: '#5c3317',
+    lang: 'es-MX',
+    categories: ['food', 'business', 'productivity'],
+    icons: [
+      { src: ICON_B64, sizes: '192x192', type: 'image/svg+xml', purpose: 'any' },
+      { src: ICON_B64, sizes: '512x512', type: 'image/svg+xml', purpose: 'any' },
+      { src: ICON_B64, sizes: '192x192', type: 'image/svg+xml', purpose: 'maskable' },
+      { src: ICON_B64, sizes: '512x512', type: 'image/svg+xml', purpose: 'maskable' },
+    ],
+    shortcuts: [
+      { name: 'Nueva receta', short_name: 'Nueva', description: 'Crear nueva receta', url: './?accion=nueva', icons: [{ src: ICON_B64, sizes: '96x96' }] }
+    ]
+  };
+  const blob = new Blob([JSON.stringify(manifest)], {type:'application/manifest+json'});
+  const url  = URL.createObjectURL(blob);
+  const el   = document.getElementById('pwa-manifest');
+  if(el) el.href = url;
+}
+
+// SW registrado desde archivo externo sw.js
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('./sw.js')
+    .then(reg => {
+      console.log('✅ SW registrado');
+      reg.addEventListener('updatefound', () => {
+        const sw = reg.installing;
+        sw.addEventListener('statechange', () => {
+          if(sw.state==='installed' && navigator.serviceWorker.controller)
+            toast('🔄 Actualización disponible — cierra y abre la app');
+        });
+      });
+    })
+    .catch(err => console.log('SW:', err.message));
+}
+
+// Ejecutar al cargar
+inyectarManifest();
+
+// ═══════════════════════════════════════════════════
+// INSTALAR APP — botón de ayuda manual
+// ═══════════════════════════════════════════════════
+// Mostrar código de clase en Ajustes
+function mostrarCodigoClase(){
+  const codigo = generarCodigoClase();
+  const el = document.getElementById('codigo-clase-txt');
+  const vence = document.getElementById('codigo-clase-vence');
+  if(el) el.textContent = codigo;
+  if(vence){
+    const manana = new Date();
+    manana.setDate(manana.getDate()+1);
+    const dd = String(manana.getDate()).padStart(2,'0');
+    const mm = String(manana.getMonth()+1).padStart(2,'0');
+    vence.textContent = `Vence mañana ${dd}/${mm} a las 23:59`;
+  }
+}
+
+// ═══════════════════════════════════════════════════
+// PANEL DE MAESTRA
+// ═══════════════════════════════════════════════════
+const PIN_DEFAULT = '1234';
+
+function getPinMaestra(){ return localStorage.getItem('mc_pin_maestra') || PIN_DEFAULT; }
+
+function abrirPanelMaestra(){
+  document.getElementById('pantalla-maestra').style.display = 'block';
+  document.getElementById('maestra-login').style.display = 'block';
+  document.getElementById('maestra-panel').style.display = 'none';
+  document.getElementById('inp-pin-maestra').value = '';
+  document.getElementById('msg-pin-maestra').textContent = '';
+  setTimeout(()=> document.getElementById('inp-pin-maestra').focus(), 300);
+}
+
+function entrarPanelMaestra(){
+  const pin = document.getElementById('inp-pin-maestra').value.trim();
+  const msg = document.getElementById('msg-pin-maestra');
+  if(pin === getPinMaestra()){
+    document.getElementById('maestra-login').style.display = 'none';
+    document.getElementById('maestra-panel').style.display = 'block';
+    cargarPanelMaestra();
+  } else {
+    msg.textContent = '❌ PIN incorrecto';
+    document.getElementById('inp-pin-maestra').value = '';
+    setTimeout(()=> msg.textContent = '', 2000);
+  }
+}
+
+function cargarPanelMaestra(){
+  const hoy = new Date();
+  const codigo = generarCodigoClase(hoy);
+  document.getElementById('mp-codigo-hoy').textContent = codigo;
+  const manana = new Date(hoy);
+  manana.setDate(manana.getDate()+1);
+  const dd = String(manana.getDate()).padStart(2,'0');
+  const mm = String(manana.getMonth()+1).padStart(2,'0');
+  document.getElementById('mp-vence-hoy').textContent = `Vence mañana ${dd}/${mm} a las 23:59`;
+  // Poner fecha de hoy en el picker
+  const yyyy = hoy.getFullYear();
+  const mes  = String(hoy.getMonth()+1).padStart(2,'0');
+  const dia  = String(hoy.getDate()).padStart(2,'0');
+  document.getElementById('mp-fecha-custom').value = `${yyyy}-${mes}-${dia}`;
+  document.getElementById('mp-codigo-custom').style.display = 'none';
+}
+
+function generarCodigoFecha(){
+  const val = document.getElementById('mp-fecha-custom').value;
+  if(!val) return;
+  const [yyyy,mm,dd] = val.split('-');
+  const fecha = new Date(parseInt(yyyy), parseInt(mm)-1, parseInt(dd));
+  const codigo = generarCodigoClase(fecha);
+  document.getElementById('mp-codigo-custom-txt').textContent = codigo;
+  document.getElementById('mp-codigo-custom').style.display = 'block';
+}
+
+function copiarCodigo(elId){
+  const txt = document.getElementById(elId).textContent;
+  navigator.clipboard.writeText(txt)
+    .then(()=> toast('📋 Copiado: ' + txt))
+    .catch(()=>{
+      const el = document.createElement('textarea');
+      el.value = txt;
+      document.body.appendChild(el);
+      el.select();
+      document.execCommand('copy');
+      document.body.removeChild(el);
+      toast('📋 Copiado: ' + txt);
+    });
+}
+
+function cambiarPin(){
+  const nuevo    = document.getElementById('mp-pin-nuevo').value.trim();
+  const confirma = document.getElementById('mp-pin-confirmar').value.trim();
+  const msg      = document.getElementById('mp-msg-pin');
+  if(!nuevo || nuevo.length < 4){ msg.style.color='#ff6b6b'; msg.textContent='⚠️ El PIN debe tener al menos 4 dígitos'; return; }
+  if(nuevo !== confirma){ msg.style.color='#ff6b6b'; msg.textContent='❌ Los PINs no coinciden'; return; }
+  localStorage.setItem('mc_pin_maestra', nuevo);
+  msg.style.color='#69f0ae';
+  msg.textContent='✅ PIN guardado correctamente';
+  document.getElementById('mp-pin-nuevo').value='';
+  document.getElementById('mp-pin-confirmar').value='';
+  setTimeout(()=> msg.textContent='', 3000);
+}
+
+function cerrarPanelMaestra(){
+  document.getElementById('pantalla-maestra').style.display = 'none';
+}
+
+function copiarCodigoClase(){
+  const codigo = generarCodigoClase();
+  navigator.clipboard.writeText(codigo)
+    .then(()=> toast('📋 Código copiado: ' + codigo))
+    .catch(()=>{
+      // fallback
+      const el = document.createElement('textarea');
+      el.value = codigo;
+      document.body.appendChild(el);
+      el.select();
+      document.execCommand('copy');
+      document.body.removeChild(el);
+      toast('📋 Código copiado: ' + codigo);
+    });
+}
+
+function mostrarComoInstalar(){
+  const esIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const modal = document.createElement('div');
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:9999;display:flex;align-items:flex-end;';
+
+  const pasos = esIOS ? [
+    {n:'1', ico:'⬆️', t:'Toca el botón compartir', d:'El ícono ⬆️ en la barra de abajo de Safari'},
+    {n:'2', ico:'📋', t:'Toca "Añadir a pantalla de inicio"', d:'Desplázate en el menú que aparece hasta encontrarlo'},
+    {n:'3', ico:'✅', t:'Toca "Agregar"', d:'El ícono 🍞 queda en tu pantalla de inicio'},
+  ] : [
+    {n:'1', ico:'⋮',  t:'Toca el menú ⋮ de Chrome', d:'Los tres puntos arriba a la derecha de Chrome'},
+    {n:'2', ico:'📲', t:'Toca "Agregar a pantalla de inicio"', d:'O puede decir "Instalar app" dependiendo de tu Chrome'},
+    {n:'3', ico:'✅', t:'Toca "Agregar" o "Instalar"', d:'El ícono 🍞 queda en tu pantalla de inicio'},
+  ];
+
+  modal.innerHTML = `
+    <div style="background:#fdf6ee;border-radius:24px 24px 0 0;padding:24px 20px 32px;width:100%;box-shadow:0 -8px 40px rgba(0,0,0,0.3);">
+      <div style="text-align:center;margin-bottom:20px;">
+        <div style="font-size:40px;margin-bottom:6px;">🍞</div>
+        <div style="font-size:19px;font-weight:900;color:#5c3317;">Instalar Mi Costeo</div>
+        <div style="font-size:13px;color:#888;margin-top:3px;">3 pasos y queda el ícono en tu celular</div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:22px;">
+        ${pasos.map(p=>`
+        <div style="display:flex;align-items:center;gap:14px;background:#fff;border-radius:14px;padding:13px 16px;border:1.5px solid #e0cbb0;">
+          <div style="background:#5c3317;color:#fdf6ee;border-radius:50%;width:34px;height:34px;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:16px;flex-shrink:0;">${p.n}</div>
+          <div>
+            <div style="font-weight:700;font-size:14px;color:#2d2d2d;">${p.ico} ${p.t}</div>
+            <div style="font-size:12px;color:#888;margin-top:2px;">${p.d}</div>
+          </div>
+        </div>`).join('')}
+      </div>
+      <button onclick="this.closest('div[style*=fixed]').remove()"
+        style="width:100%;background:#5c3317;color:#fdf6ee;border:none;padding:14px;border-radius:14px;font-family:'Nunito',sans-serif;font-size:16px;font-weight:900;cursor:pointer;">
+        ✅ Entendido
+      </button>
+    </div>`;
+  document.body.appendChild(modal);
+  modal.addEventListener('click', e => { if(e.target===modal) modal.remove(); });
+}
+
+// INIT
+window.addEventListener('load', function() {
+  setTimeout(function() {
+    verificarActivacion();
+    irA('inicio');
+  }, 500);
+});
+// Fecha en footer
+const ftFecha = document.getElementById('ft-fecha-ver');
+if(ftFecha) ftFecha.textContent = new Date().getFullYear();
+</script>
+
+<!-- AUTHOR: Manuel Rodríguez González | OBRA: Mi Costeo | AÑO: 2026 | ID: MRG-MICOSTEO-2026-MX | TODOS LOS DERECHOS RESERVADOS -->
+<footer style="
+  background: linear-gradient(135deg, #2d1810, #7c4f2f);
+  color: rgba(255,255,255,0.85);
+  text-align: center;
+  padding: 20px 16px;
+  font-family: 'Nunito', sans-serif;
+  font-size: 12px;
+  line-height: 1.8;
+  margin-top: 40px;
+">
+  <div style="font-size:22px;margin-bottom:6px;">🍞</div>
+  <div style="font-family:'Lora',serif;font-size:15px;color:white;margin-bottom:4px;">
+    Mi Costeo — Libreta de Precios Inteligente
+  </div>
+  <div style="opacity:0.8;">
+    © 2026 Todos los derechos reservados.<br>
+    Prohibida su reproducción o distribución sin autorización.<br>
+    Versión 1.0 — México 🇲🇽 · <span id="ft-fecha-ver"></span>
+  </div>
+  <div style="margin-top:10px;background:rgba(255,255,255,0.08);border-radius:8px;padding:8px 14px;display:inline-block;font-size:11px;color:rgba(255,255,255,0.5);">
+    MRG-MICOSTEO-2026-MX
+  </div>
+</footer>
+
+</body>
+</html>
+<script>
+// ═══════════════════════════════════════════════════
+// ACTUALIZACIÓN MASIVA DE PRECIOS
+// ═══════════════════════════════════════════════════
+function abrirModalPrecios(){
+  const wrap = document.getElementById('modal-precios-wrap');
+  if(!wrap){
+    // Crear modal si no existe (inyectado dinámicamente)
+    const div = document.createElement('div');
+    div.id = 'modal-precios-wrap';
+    div.style.cssText = 'display:flex;position:fixed;inset:0;background:rgba(60,30,10,0.55);z-index:300;align-items:center;justify-content:center;padding:20px;backdrop-filter:blur(3px);';
+    div.innerHTML = `
+      <div style="background:var(--crema);border-radius:20px;padding:28px 24px;width:100%;max-width:460px;max-height:90vh;overflow-y:auto;">
+        <div style="font-family:'Lora',serif;font-size:18px;color:var(--cafe);margin-bottom:6px;">📈 Actualizar precios de insumos</div>
+        <div style="font-size:13px;color:var(--texto2);margin-bottom:20px;">Cambia el precio de cualquier insumo. Todas las recetas que lo usan se recalculan automáticamente.</div>
+        <div id="lista-precios-masiva" style="display:flex;flex-direction:column;gap:10px;"></div>
+        <div style="display:flex;gap:10px;margin-top:20px;justify-content:flex-end;">
+          <button class="btn-secundario" onclick="cerrarModalPrecios()">Cancelar</button>
+          <button class="btn-principal" onclick="guardarPreciosMasivos()">💾 Guardar cambios</button>
+        </div>
+      </div>`;
+    document.body.appendChild(div);
+  } else {
+    wrap.style.display = 'flex';
+  }
+  // Llenar lista
+  const lista = document.getElementById('lista-precios-masiva');
+  if(!lista) return;
+  if(!insumos.length){
+    lista.innerHTML = '<div style="color:var(--texto2);font-size:14px;text-align:center;padding:20px 0;">No hay insumos guardados todavía.</div>';
+    return;
+  }
+  lista.innerHTML = insumos.map(ins => `
+    <div style="background:var(--blanco);border:1.5px solid var(--borde);border-radius:12px;padding:12px 14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <div style="flex:1;min-width:120px;">
+        <div style="font-weight:800;font-size:14px;color:var(--cafe);">${ins.nombre}</div>
+        <div style="font-size:11px;color:var(--texto2);">${ins.compraQ} ${ins.compraU}</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <span style="font-size:16px;font-weight:800;color:var(--cafe-claro);">$</span>
+        <input type="number" data-id="${ins.id}" value="${ins.costo}" min="0" step="0.01"
+          style="width:90px;padding:8px 10px;border:1.5px solid var(--borde);border-radius:10px;font-family:'Nunito',sans-serif;font-size:15px;font-weight:700;text-align:right;">
+      </div>
+    </div>`).join('');
+}
+
+function cerrarModalPrecios(){
+  const wrap = document.getElementById('modal-precios-wrap');
+  if(wrap) wrap.style.display = 'none';
+}
+
+function guardarPreciosMasivos(){
+  const inputs = document.querySelectorAll('#lista-precios-masiva input[data-id]');
+  let cambios = 0;
+  inputs.forEach(inp => {
+    const id = inp.dataset.id;
+    const nuevoCosto = parseFloat(inp.value)||0;
+    const idx = insumos.findIndex(i=>i.id===id);
+    if(idx>=0 && insumos[idx].costo !== nuevoCosto){
+      insumos[idx].costo = nuevoCosto;
+      insumos[idx].updated = new Date().toLocaleDateString('es-MX');
+      cambios++;
+    }
+  });
+  if(cambios===0){ toast('Sin cambios que guardar'); cerrarModalPrecios(); return; }
+  localStorage.setItem('mc_insumos', JSON.stringify(insumos));
+  renderInsumos();
+  cerrarModalPrecios();
+  toast(`✅ ${cambios} precio${cambios>1?'s':''} actualizado${cambios>1?'s':''} — las recetas se recalculan automáticamente`);
+}
+
+// ═══════════════════════════════════════════════════
+// COMPARADOR DE PRECIO DE COMPETENCIA
+// ═══════════════════════════════════════════════════
+// Se muestra en el resultado de la receta como campo opcional
+(function inyectarComparadorCompetencia(){
+  // Se inyecta dentro del bloque de resultado, después del punto de equilibrio
+  const target = document.getElementById('r-equilibrio-bloque');
+  if(!target) return;
+  const div = document.createElement('div');
+  div.id = 'comp-precio-bloque';
+  div.style.cssText = 'margin-top:10px;background:rgba(255,255,255,0.10);border-radius:12px;padding:12px;border:1.5px solid rgba(255,255,255,0.20);';
+  div.innerHTML = `
+    <div style="font-size:11px;opacity:0.8;text-transform:uppercase;letter-spacing:0.07em;font-weight:700;margin-bottom:8px;">🏪 Comparar con la competencia</div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <div style="font-size:13px;opacity:0.85;">¿Cuánto cobra la competencia por pieza?</div>
+      <div style="display:flex;align-items:center;gap:4px;">
+        <span style="font-size:15px;font-weight:800;opacity:0.8;">$</span>
+        <input type="number" id="inp-precio-comp" min="0" step="0.5" placeholder="0.00"
+          style="width:80px;padding:6px 8px;border:1.5px solid rgba(255,255,255,0.3);border-radius:8px;background:rgba(255,255,255,0.12);color:#fff;font-family:'Nunito',sans-serif;font-size:15px;font-weight:700;text-align:right;"
+          oninput="actualizarComparadorComp()">
+      </div>
+    </div>
+    <div id="comp-resultado" style="margin-top:8px;font-size:13px;min-height:18px;font-weight:700;"></div>`;
+  target.parentNode.insertBefore(div, target.nextSibling);
+})();
+
+function actualizarComparadorComp(){
+  const precioComp = parseFloat(document.getElementById('inp-precio-comp')?.value)||0;
+  const precioMio  = parseFloat(document.getElementById('r-precio')?.textContent?.replace(/[$,]/g,''))||0;
+  const costoMio   = parseFloat(document.getElementById('r-pieza')?.textContent?.replace(/[$,]/g,''))||0;
+  const div = document.getElementById('comp-resultado');
+  if(!div || precioComp<=0 || precioMio<=0) { if(div) div.textContent=''; return; }
+  const diff = precioMio - precioComp;
+  const pct  = ((diff/precioComp)*100).toFixed(0);
+  let html = '';
+  if(diff < -0.01){
+    html = `<span style="color:#ff8a80;">Tu precio ($${precioMio.toFixed(2)}) es $${Math.abs(diff).toFixed(2)} más barato que la competencia. ¡Tienes margen para subir!</span>`;
+  } else if(diff > 0.01){
+    html = `<span style="color:#a8ffb8;">Tu precio ($${precioMio.toFixed(2)}) es $${diff.toFixed(2)} más caro. Asegúrate de que el cliente vea el valor.</span>`;
+  } else {
+    html = `<span style="color:#fff59d;">Tu precio está igual al de la competencia. ✓</span>`;
+  }
+  // Alerta si precio comp < costo propio
+  if(precioComp < costoMio && costoMio > 0){
+    html += `<br><span style="color:#ff6b6b;font-size:11px;">⚠️ La competencia cobra menos que tu costo real ($${costoMio.toFixed(2)}). Si igualaras ese precio, perderías dinero.</span>`;
+  }
+  div.innerHTML = html;
+}
+</script>
