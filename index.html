@@ -2022,13 +2022,22 @@ function renderDashboard(){
 function esAppCompleta(){
   const modo=localStorage.getItem('mc_modo');
   const activada=localStorage.getItem('mc_activada');
-  return (modo==='completo' || modo==='pro') && activada && validarCodigo(activada);
+  if(!activada || !modo) return false;
+  const modoNorm = modo.toLowerCase().trim();
+  // Si Firebase ya validó (mc_fb_validado = true), confiar en localStorage
+  const fbValidado = localStorage.getItem('mc_fb_validado') === 'true';
+  if(fbValidado) return modoNorm === 'completo' || modoNorm === 'pro';
+  return (modoNorm === 'completo' || modoNorm === 'pro') && validarCodigo(activada);
 }
 
 function esAppPro(){
   const modo=localStorage.getItem('mc_modo');
   const activada=localStorage.getItem('mc_activada');
-  return modo && modo.toLowerCase().trim()==='pro' && activada && validarCodigo(activada);
+  if(!activada || !modo) return false;
+  const modoNorm = modo.toLowerCase().trim();
+  const fbValidado = localStorage.getItem('mc_fb_validado') === 'true';
+  if(fbValidado) return modoNorm === 'pro';
+  return modoNorm === 'pro' && validarCodigo(activada);
 }
 
 function mostrarBloquePro(nombre){
@@ -2428,6 +2437,7 @@ function confirmarCerrarSesion(){
   if(confirm('¿Cerrar sesión?\n\nTus recetas quedan guardadas en este dispositivo.')){
     localStorage.removeItem('mc_activada');
     localStorage.removeItem('mc_modo');
+    localStorage.removeItem('mc_fb_validado');
     location.reload();
   }
 }
@@ -3291,6 +3301,7 @@ async function activar() {
     await window._fb.registrarActivacion(codigo, dispositivo);
     const tipo = (resultado.data?.tipo || 'completo').toLowerCase().trim();
     console.log('Firebase tipo recibido:', resultado.data?.tipo, '→ usando:', tipo);
+    localStorage.setItem('mc_fb_validado', 'true');
     activarLocal(codigo, tipo);
   } else {
     // Firebase dice que no existe — intentar validación local como respaldo
